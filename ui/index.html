@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Solar Fishing V2026.11.2</title>
+    <title>Solar Fishing V2026.12.1</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -124,8 +124,8 @@
                 <button class="window-control window-close" aria-label="Close" title="Close" onclick="closeWindow()"></button>
                 <button class="window-control window-minimize" aria-label="Minimize" title="Minimize" onclick="minimizeWindow()"></button>
             </div>
-            <div class="logo pywebview-drag-region">Solar Fishing V2026.11.2</div>
-            <div class="status pywebview-drag-region">Beta 1</div>
+            <div class="logo pywebview-drag-region">Solar Fishing V2026.12.1</div>
+            <div class="status pywebview-drag-region hidden">Beta 1</div>
         </div>
         <div id="status_label" class="status-label pywebview-drag-region">Preview Mode</div>
     </div>
@@ -415,7 +415,7 @@
                         </div>
                         <div class="slider-row">
                             <label for="delay_before_casting">Delay</label>
-                            <input class="range-input" id="delay_before_casting_slider" type="range" min="0.1" max="1" step="0.1" value="0.2" data-target="delay_before_casting">
+                            <input class="range-input" id="delay_before_casting_slider" type="range" min="0" max="1" step="0.1" value="0.2" data-target="delay_before_casting">
                             <input class="slider-value" id="delay_before_casting" type="text" inputmode="decimal" value="0.2" data-slider="delay_before_casting_slider">
                         </div>
                         <div class="arrow">&darr;</div>
@@ -427,7 +427,7 @@
                         <div class="arrow">&darr;</div>
                         <div class="slider-row">
                             <label for="delay_after_casting">Delay</label>
-                            <input class="range-input" id="delay_after_casting_slider" type="range" min="0.1" max="1" step="0.1" value="0.5" data-target="delay_after_casting">
+                            <input class="range-input" id="delay_after_casting_slider" type="range" min="0" max="1" step="0.1" value="0.5" data-target="delay_after_casting">
                             <input class="slider-value" id="delay_after_casting" type="text" inputmode="decimal" value="0.5" data-slider="delay_after_casting_slider">
                         </div>
                     </div>
@@ -765,22 +765,21 @@
                         <button class="panel-toggle" type="button" aria-label="Toggle section"></button>
                     </div>
                     <div class="panel-body">
-                        <div class="slider-row line-only-setting">
+                        <div class="slider-row line-mode-setting">
                             <label for="fish_line_min_density">Minimum Line Density</label>
-                            <input class="range-input" id="fish_line_min_density_slider" type="range" min="0.01" max="1" step="0.1" value="0.8" data-target="fish_line_min_density">
-                            <input class="slider-value" id="fish_line_min_density" type="text" inputmode="decimal" value="0.8" placeholder="0.8" data-slider="fish_line_min_density_slider">
+                            <input class="range-input" id="fish_line_min_density_slider" type="range" min="0" max="1" step="0.1" value="0.8" data-target="fish_line_min_density">
+                            <input class="slider-value" id="fish_line_min_density" type="text" inputmode="decimal" value="0.8" data-slider="fish_line_min_density_slider">
                         </div>
-                        <!-- model_confidence -->
-                        <div class="slider-row line-only-setting">
+                        <div class="slider-row yolo-mode-setting">
                             <label for="speed_alpha">Speed Alpha</label>
                             <input class="range-input" id="speed_alpha_slider" type="range" min="0.01" max="1" step="0.1" value="0.8" data-target="speed_alpha">
                             <input class="slider-value" id="speed_alpha" type="text" inputmode="decimal" value="0.8" placeholder="0.8" data-slider="speed_alpha_slider">
                         </div>
-                        <div class="text">
+                        <div class="text yolo-mode-setting">
                             <label>Gate 1 Timeout</label>
                             <input id=gate1_timeout type="text" placeholder="0.5">
                         </div>
-                        <div class="text">
+                        <div class="text yolo-mode-setting">
                             <label>Model Confidence</label>
                             <input id=model_confidence type="text" placeholder="0.5">
                         </div>
@@ -836,11 +835,11 @@
                         </div>
                         <div class="text">
                             <label>Stopping Distance</label>
-                            <input id=stopping_distance type="text" placeholder="0.6">
+                            <input id=stopping_distance type="text" placeholder="2">
                         </div>
                         <div class="text">
                             <label>Velocity Smoothing</label>
-                            <input id=velocity_smoothing type="text" placeholder="0.6">
+                            <input id=velocity_smoothing type="text" placeholder="0.95">
                         </div>
                     </div>
                 </section>
@@ -1434,6 +1433,10 @@
                         <div class="faq-item">
                             <p class="faq-problem"><strong>PERFECT CAST BAR ISN'T DETECTED PROPERLY</strong></p>
                             <p class="faq-solution">Decrease the Green tolerance by a little.</p>
+                        </div>
+                        <div class="faq-item">
+                            <p class="faq-problem"><strong>FISH OVERLAY SHOWS WHITE ABOVE GREEN</strong></p>
+                            <p class="faq-solution">Increase the Green tolerance by a little.</p>
                         </div>
                         <div class="faq-item">
                             <p class="faq-problem"><strong>PERFECT CAST LETS GO TOO EARLY OR TOO LATE</strong></p>

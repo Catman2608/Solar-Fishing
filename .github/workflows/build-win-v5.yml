@@ -23,16 +23,16 @@ jobs:
             - name: Build EXE with PyInstaller
               shell: cmd
               run: |
-                  pyinstaller --onefile --windowed SolarFishingV5.py --name SolarFishingV5 --icon="icon.ico"
+                  pyinstaller --onefile --windowed SolarFishing.py --name SolarFishing --icon="icon.ico"
 
             - name: List dist contents
               run: |
                   dir dist
-                  dir dist\SolarFishingV5.exe
+                  dir dist\SolarFishing.exe
 
             - name: Upload EXE artifact
               uses: actions/upload-artifact@v4
               with:
                   name: Windows-EXE
-                  path: dist/SolarFishingV5.exe
+                  path: dist/SolarFishing.exe
                   if-no-files-found: error

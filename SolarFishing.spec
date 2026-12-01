@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['SolarFishingV5.py'],
+    ['SolarFishing.py'],
     pathex=[],
     binaries=[],
     datas=[('ui', 'ui'), ('images', 'images'), ('configs', 'configs')],
@@ -21,7 +21,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='SolarFishingV5',
+    name='SolarFishing',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -41,11 +41,11 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='SolarFishingV5',
+    name='SolarFishing',
 )
 app = BUNDLE(
     coll,
-    name='SolarFishingV5.app',
+    name='SolarFishing.app',
     icon='icon.icns',
     bundle_identifier=None,
 )

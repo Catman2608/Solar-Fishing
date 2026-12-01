@@ -1,4 +1,4 @@
-const APP_VERSION = "2026.11.2";
+const APP_VERSION = "2026.12.1";
 const BETA_VERSION = "1";
 const DEVELOPER = "Catman2608";
 
@@ -782,18 +782,37 @@ function updateFishingVisibility() {
     if (fish) fish.hidden = isLine;
     if (pinion) pinion.hidden = !isPinion;
     if (tranquilityColors) tranquilityColors.hidden = profile !== "tranquility";
+
+    if (typeof updateSpecialRods === "function") updateSpecialRods();
 }
 
 function updateSpecialRods() {
     const profile = (document.getElementById("special_rod") || {}).value || "default";
+    const fishingMode = (document.getElementById("fishing_mode") || {}).value || "color";
     const panel = document.getElementById("special-rods-panel");
-    const settings = document.querySelectorAll(".special-rod-setting");
     let anyVisible = false;
-    settings.forEach((el) => {
+
+    // Special rod profile settings
+    document.querySelectorAll(".special-rod-setting").forEach((el) => {
         const match = el.dataset.profile === profile;
         el.hidden = !match;
         if (match) anyVisible = true;
     });
+
+    // Line mode settings
+    document.querySelectorAll(".line-mode-setting").forEach((el) => {
+        const match = fishingMode === "line";
+        el.hidden = !match;
+        if (match) anyVisible = true;
+    });
+
+    // YOLO mode settings
+    document.querySelectorAll(".yolo-mode-setting").forEach((el) => {
+        const match = fishingMode === "yolo";
+        el.hidden = !match;
+        if (match) anyVisible = true;
+    });
+
     if (panel) panel.hidden = !anyVisible;
 }
 
@@ -1289,9 +1308,9 @@ function updateAccentColor() {
         accentColor = normalizedArrow;
     } else {
         // Ultimate fallback
-        leftGradient = "#fa6b35";
-        rightGradient = "#fa6b35";
-        accentColor = "#fa6b35";
+        leftGradient = "#413bf5";
+        rightGradient = "#413bf5";
+        accentColor = "#413bf5";
     }
 
     // Apply CSS variables

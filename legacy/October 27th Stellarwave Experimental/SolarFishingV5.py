@@ -2475,10 +2475,7 @@ class Api:
         except Exception as e:
             self.set_status(f"Key Listener error: {e}")
         # Store Screen Width And Height To Use Later
-        SCREEN_WIDTH = SCREEN_WIDTH
-        SCREEN_HEIGHT = SCREEN_HEIGHT
-        SCREEN_LEFT = SCREEN_LEFT
-        SCREEN_TOP = SCREEN_TOP
+
         self.SCREEN_SCALE = ((SCREEN_WIDTH / 1920) + (SCREEN_HEIGHT / 1080)) / 2
         # Macro State
         self.macro_running = False

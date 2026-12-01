@@ -13,11 +13,11 @@
 
 :root {
     /* Accent */
-    --accent-color: #fa6b35;
-    --accent-glow: rgba(250, 107, 53, 0.35);
+    --accent-color: #413bf5;
+    --accent-glow: rgba(59, 130, 246, 0.35);
 
-    --left-gradient: #fa6b35;
-    --right-gradient: #ff8a5c;
+    --left-gradient: #413bf5;
+    --right-gradient: #60a5fa;
     --button-text: white;
 
     /* Text */
@@ -41,18 +41,18 @@
     --bg-soft: rgba(255, 255, 255, 0.03);
 
     /* Borders */
-    --border-soft: rgba(250, 107, 53, 0.3);
-    --border-medium: rgba(250, 107, 53, 0.25);
+    --border-soft: rgba(59, 130, 246, 0.3);
+    --border-medium: rgba(59, 130, 246, 0.25);
     --border-card: rgba(255, 255, 255, 0.10);
-    --border-strong: rgba(250, 107, 53, 0.35);
+    --border-strong: rgba(59, 130, 246, 0.35);
 
     /* Focus */
-    --focus-ring: rgba(250, 107, 53, 0.75);
-    --focus-glow: rgba(250, 107, 53, 0.28);
+    --focus-ring: rgba(59, 130, 246, 0.75);
+    --focus-glow: rgba(59, 130, 246, 0.28);
 
     /* Scrollbar */
-    --scrollbar-thumb: #5f4133;
-    --scrollbar-thumb-hover: #79503d;
+    --scrollbar-thumb: #334155;
+    --scrollbar-thumb-hover: #475569;
 
     /* Other Variables */
     --titlebar-h: 36px;
