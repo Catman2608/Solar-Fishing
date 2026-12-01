@@ -29,14 +29,14 @@ jobs:
               --icon="icon.icns" \
               --strip \
               --target-architecture=x86_64 \
-              "SolarFishingV5.py"
+              "SolarFishing.py"
 
         - name: Check dist contents
           run: |
             ls -lh dist
             echo "Contents of dist:"
             ls -la dist/
-            ls -la dist/SolarFishingV5
+            ls -la dist/SolarFishing
 
         - name: Create DMG from .app bundle
           run: |
@@ -44,17 +44,17 @@ jobs:
             echo "Found app at: $APP_PATH"
 
             hdiutil create \
-              -volname "SolarFishingV5" \
+              -volname "SolarFishing" \
               -srcfolder "$APP_PATH" \
               -ov \
               -format UDZO \
-              SolarFishingV5.dmg
+              SolarFishing.dmg
 
             echo "DMG created:"
-            ls -lh SolarFishingV5.dmg
+            ls -lh SolarFishing.dmg
 
         - name: Upload DMG artifact
           uses: actions/upload-artifact@v4
           with:
-            name: SolarFishingV5-macOS-Intel
-            path: SolarFishingV5.dmg
+            name: SolarFishing-macOS-Intel
+            path: SolarFishing.dmg

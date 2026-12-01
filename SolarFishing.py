@@ -65,7 +65,7 @@ except (ImportError, OSError):
 # All Platforms
 keyboard_controller = KeyboardController()
 mouse_controller = MouseController()
-APP_VERSION = "2026.11.2"
+APP_VERSION = "2026.12.1"
 BETA_VERSION = 1
 DEVELOPER = "Catman2608"
 
@@ -2452,6 +2452,8 @@ class Api:
         self.scale_y_1440 = SCREEN_HEIGHT / 1440
         self.scale_x_1080 = SCREEN_WIDTH / 1920
         self.scale_y_1080 = SCREEN_HEIGHT / 1080
+        self.scale_x_roblox = SCREEN_WIDTH / 1920
+        self.scale_y_roblox = SCREEN_WIDTH / 1049
         self.status_left = 20
         self.status_top = (menu_offset * scale) + 40
         self.status_right = (300 * scale * self.scale_x_1080)
@@ -4570,7 +4572,7 @@ class Api:
             self.set_status(f"    Error in circle detection: {e}")
             return []
 
-    def _detect_lines_in_frame(self, frame, original_width=None):
+    def _detect_lines_in_frame(self, frame, original_width=None) -> list:
         """
         Detect vertical lines in frame using Laplacian edge detection.
         Based on b.py line detection pipeline with brightness and density filtering.
@@ -4957,6 +4959,95 @@ class Api:
             return None
 
         return numerator / denominator
+
+    # Bulk Functions
+    def find_bar_edges(self, fish_img, fish_width, last_left_x, last_right_x, last_bar_center, last_bar_size, bar_size):
+        left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 1)
+        right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 2)
+        if left_x == None:
+            left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 2)
+        if right_x == None:
+            right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 1)
+        # print(f"Raw coordinates: {left_x}, {right_x}, {fish_x}")
+        # Check If We Should Scan For Arrows
+        if left_x is not None and right_x is not None:
+            detection_source = 0
+        elif left_x is not None and (last_right_x is not None or last_bar_size):
+            # Only The Left Edge Was Found — Keep The Bar Live And
+            # Fill The Missing Right Edge From Last Size / Last Right.
+            if last_bar_size:
+                right_x = left_x + last_bar_size
+            elif last_right_x is not None:
+                right_x = last_right_x
+            detection_source = 0
+        elif right_x is not None and (last_left_x is not None or last_bar_size):
+            # Only The Right Edge Was Found — Fill The Missing Left.
+            if last_bar_size:
+                left_x = right_x - last_bar_size
+            elif last_left_x is not None:
+                left_x = last_left_x
+            detection_source = 0
+        else:
+            # Try Arrow
+            detection_source = 2
+            # Bars Not Found - Scan For Arrows
+            arrow_x, arrow_y = self.pixel_search_all(fish_img, "arrow_color", "arrow_tolerance")
+            try: last_bar_size = float(last_bar_size)
+            except: last_bar_size = 0
+            try: last_bar_center = float(last_bar_center)
+            except: last_bar_center = 0
+            # Reconstruct Missing Bar Edge From Previous Geometry Instead Of Mouse State
+            if arrow_x is not None:
+                # Treat 0 As Unknown To Match The Previous None Semantics
+                if last_left_x == 0:
+                    last_left_x = None
+                if last_right_x == 0:
+                    last_right_x = None
+            if arrow_x is not None:
+                # If we have previous bar data, determine which side the arrow is on
+                detection_source = 1
+                if last_bar_center is not None and bar_size is not None and bar_size > 0:
+                    arrow_on_left_side = arrow_x < last_bar_center
+                    dist_to_left = abs(arrow_x - last_left_x) if last_left_x is not None else fish_width
+                    dist_to_right = abs(arrow_x - last_right_x) if last_right_x is not None else fish_width
+                    if bar_size is not None:
+                        proximity_threshold = int(bar_size / 4)
+                    else:
+                        proximity_threshold = int(last_bar_size / 4)
+                    # Flip decision if wrong
+                    if arrow_on_left_side:
+                        if dist_to_right < dist_to_left and dist_to_right < proximity_threshold:
+                            # Arrow is actually closer to RIGHT bar - we were wrong!
+                            arrow_on_left_side = False  # Flip the decision
+                    else:
+                        if dist_to_left < dist_to_right and dist_to_left < proximity_threshold:
+                            # Arrow is actually closer to LEFT bar - we were wrong!
+                            arrow_on_left_side = True  # Flip the decision
+                    if arrow_on_left_side:
+                        left_x = arrow_x
+                        right_x = last_right_x
+                        if right_x is None:
+                            right_x = left_x + last_bar_size
+                    else:
+                        right_x = arrow_x
+                        left_x = last_left_x
+                        if left_x is None:
+                            left_x = right_x - last_bar_size
+                # Fallback: Try to establish initial box size from previous positions
+                elif last_left_x is not None and last_right_x is not None:
+                    bar_size = last_right_x - last_left_x
+                    last_bar_center = (last_left_x + last_right_x) / 2
+                    # Determine side based on arrow position relative to last center
+                    if arrow_x < last_bar_center:
+                        left_x = arrow_x
+                        right_x = left_x + bar_size
+                    else:
+                        right_x = arrow_x
+                        left_x = right_x - bar_size
+            else:
+                # Use Cache
+                detection_source = 2
+        return left_x, right_x, detection_source
 
     # Utility Functions
     def test_logging(self):
@@ -5668,7 +5759,7 @@ class Api:
             hunt_cycles = int(self.vars["hunt_cycles"])
             totem_cycles = int(self.vars.get("totem_cycles", 55))
             auto_reconnect = self.vars["auto_reconnect"].lower()
-            hunt_detect = int(self._get_var_number("hunt_detect", 20, float))
+            hunt_detect = int(self.vars["hunt_detect"])
             minimum_percentage = float(self.vars["minimum_percentage"].strip("%"))
             maximum_percentage = float(self.vars["maximum_percentage"].strip("%"))
             # 2. Hotkey & Inventory Slots
@@ -5680,8 +5771,8 @@ class Api:
             relic_slot = str(self.vars["relic_slot"])
             # 3. Delays & Timings
             select_rod_duration = float(self.vars["select_rod_duration"])
-            delay_before_casting = float(self._get_var_number("delay_before_casting", 0.5, float))
-            delay_after_casting = float(self._get_var_number("cast_delay", 1.0, float))
+            delay_before_casting = float(self.vars["delay_before_casting"])
+            delay_after_casting = float(self.vars["delay_after_casting"])
             sundial_delay = float(self.vars["sundial_delay"])
             totem_delay = float(self.vars["totem_delay"])
             status_overlay = self.vars["status_overlay"]
@@ -5780,7 +5871,15 @@ class Api:
             # Status Overlay
             if status_overlay == True:
                 # Position The Status Overlay At The Top Left, But Avoiding The macOS Menu Offset.
+                try:
+                    self.roblox_bounds
+                except:
+                    self.roblox_bounds = self.detect_roblox()
                 self.status_overlay.show(self.status_left, self.status_top, self.status_right, self.status_bottom)
+                self.status_overlay.set_line(1, "", "")
+                self.status_overlay.set_line(2, "", "")
+                self.status_overlay.set_line(3, "", "")
+                self.status_overlay.set_line(4, "", "")
             else:
                 self.status_overlay.hide()
         except Exception as e:
@@ -5930,10 +6029,11 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     self._execute_cast_perfect()
                 else:
                     self._execute_cast_normal()
-                time.sleep(delay_after_casting)
+                if delay_after_casting > 0.09:
+                    time.sleep(delay_after_casting)
                 # Shake
                 self.status_overlay.set_main_status(f"Shaking ({shake_mode})")
-                self.scan_delay = float(self.vars["shake_scan_delay"])
+                self.scan_delay = min(float(self.vars["shake_scan_delay"]), 0.2)
                 attempts = 0
                 while attempts <= shake_failsafe:
                     self.status_overlay.set_line(1, "Attempts", attempts)
@@ -5986,12 +6086,11 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     time.sleep(self.scan_delay)
                 # Minigame
                 # Set self.fish_caught and self.perfect_catch to defaults before entering
-                time.sleep(animation_delay)
+                if animation_delay > 0.09:
+                    time.sleep(animation_delay)
                 if self.macro_running == True:
                     self.status_overlay.set_main_status(f"Playing Bar Minigame ({special_rod})")
-                    if fishing_mode == "yolo":
-                        self._enter_minigame_yolo()
-                    elif special_rod == "dreambreaker":
+                    if special_rod == "dreambreaker":
                         self._enter_minigame_dreambreaker()
                     elif special_rod == "bellona":
                         self._enter_minigame_bellona()
@@ -6289,20 +6388,32 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             white_found = False
             if green_found:
                 # White scan area in shake coords: x = green left..right, y = green top..shake bottom
-                # White can never be above green, so start the crop at green_abs_top.
                 wl = max(0, green_abs_left)
                 wr = min(shake_width, green_abs_right)
                 wt = max(0, green_abs_top)      # <-- was 0
                 wb = shake_height
-                white_img = shake_img[wt:wb, wl:wr]
-                w_left_rel, w_top_rel = self.pixel_search_all( white_img, "white_cast_color", "white_cast_tolerance" )
-                w_right_rel, w_bottom_rel = self.pixel_search_all( white_img, "white_cast_color", "white_cast_tolerance", 1 )
-                if (w_top_rel is not None and w_bottom_rel is not None and w_left_rel is not None and w_right_rel is not None):
-                    white_abs_left = w_left_rel + wl
-                    white_abs_top = w_top_rel + wt
-                    white_abs_right = w_right_rel + wl
-                    white_abs_bottom = w_bottom_rel + wt
-                    white_found = True
+
+                # Guard: ensure the slice is non-empty and valid
+                if wr <= wl or wb <= wt:
+                    # Degenerate green bounds -> fall back to full shake scan for white
+                    white_img = shake_img
+                    wl, wt = 0, 0
+                else:
+                    white_img = shake_img[wt:wb, wl:wr]
+
+                # Optional safety: bail out if still empty
+                if white_img is None or white_img.size == 0:
+                    white_found = False
+                else:
+                    w_left_rel, w_top_rel = self.pixel_search_all(white_img, "white_cast_color", "white_cast_tolerance")
+                    w_right_rel, w_bottom_rel = self.pixel_search_all(white_img, "white_cast_color", "white_cast_tolerance", 1)
+                    if (w_top_rel is not None and w_bottom_rel is not None
+                            and w_left_rel is not None and w_right_rel is not None):
+                        white_abs_left = w_left_rel + wl
+                        white_abs_top = w_top_rel + wt
+                        white_abs_right = w_right_rel + wl
+                        white_abs_bottom = w_bottom_rel + wt
+                        white_found = True
             else:
                 # Full scan of shake_img
                 w_left_rel, w_top_rel = self.pixel_search_all( shake_img, "white_cast_color", "white_cast_tolerance" )
@@ -6340,8 +6451,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             # Fish Overlay
             self.fish_overlay.clear()
             if fish_overlay == True:
-                self.fish_overlay.draw(5, green_abs_top, 30, green_abs_bottom, "#FF0000")
-                self.fish_overlay.draw(5, white_abs_top, 30, white_abs_bottom, "#00FF00")
+                self.fish_overlay.draw(5, green_abs_top, 30, green_abs_bottom, "red")
+                self.fish_overlay.draw(5, white_abs_top, 30, white_abs_bottom, "green")
             # RELEASE LOGIC (only runs when we have a valid distance)
             if perfect_cast_method == "simple":
                 # Simple (Percentage-Based) Method
@@ -6454,7 +6565,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                                 else:
                                     reaction_delay = 0.049
                                     timing_key = "perfect_cast_timing_1600_plus"
-                                self.status_overlay.set_line(2, "Velocity: ", f"{timing_key.strip("perfect_cast_timing_").replace("_plus", "+")}")
+                                velocity_overlay = int(timing_key.strip("perfect_cast_timing_").replace("_plus", "+")) - 100
+                                self.status_overlay.set_line(2, "Velocity: ", f"{velocity_overlay}")
                                 timing_adjustment_ms = self._get_var_number(timing_key, 0, int)
                                 reaction_delay += timing_adjustment_ms * 0.001
                                 if time_to_impact <= reaction_delay:
@@ -6830,55 +6942,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             fish_x, fish_y = self.pixel_search_all(fish_img, "fish_color", "fish_tolerance")
             if fish_x is not None:
                 last_fish_x = fish_x
-            left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 1)
-            right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 2)
-            if left_x == None:
-                left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 2)
-            if right_x == None:
-                right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 1)
-            if left_x is None or right_x is None:
-                detection_source = 1
-                # Bars Not Found - Scan For Arrows
-                arrow_x, arrow_y = self.pixel_search_all(fish_img, "arrow_color", "arrow_tolerance")
-                # Reconstruct Missing Bar Edge From Previous Geometry Instead Of Mouse State
-                if arrow_x is not None:
-                    # Treat 0 As Unknown To Match The Previous None Semantics
-                    if last_left_x == 0:
-                        last_left_x = None
-                    if last_right_x == 0:
-                        last_right_x = None
-                    # If Exactly One Edge Is Missing, Reconstruct It Using The Last Known Bar Size
-                    if last_left_x is None and last_right_x is not None:
-                        last_left_x = last_right_x - last_bar_size
-                    elif last_right_x is None and last_left_x is not None:
-                        last_right_x = last_left_x + last_bar_size
-                if arrow_x is not None:
-                    bar_detected = True
-                    arrow_on_left_side = arrow_x < last_bar_center
-                    dist_to_left = abs(arrow_x - last_left_x) if last_left_x is not None else fish_width
-                    dist_to_right = abs(arrow_x - last_right_x) if last_right_x is not None else fish_width
-                    proximity_threshold = int(last_bar_size / 4)
-                    # Flip Decision If Wrong
-                    if arrow_on_left_side:
-                        if dist_to_right < dist_to_left and dist_to_right < proximity_threshold:
-                            # Arrow Is Actually Closer To Right Bar  We Were Wrong!
-                            arrow_on_left_side = False  # Flip the decision
-                    else:
-                        if dist_to_left < dist_to_right and dist_to_left < proximity_threshold:
-                            # Arrow Is Actually Closer To Left Bar  We Were Wrong!
-                            arrow_on_left_side = True  # Flip the decision
-                    if arrow_on_left_side:
-                        left_x = arrow_x
-                        right_x = last_right_x
-                        if right_x is None:
-                            right_x = left_x + last_bar_size
-                    else:
-                        right_x = arrow_x
-                        left_x = last_left_x
-                        if left_x is None:
-                            left_x = right_x - last_bar_size
-            else:
-                detection_source = 0
+            left_x, right_x, detection_source = self.find_bar_edges(fish_img, fish_width, last_left_x, last_right_x, last_bar_center, last_bar_size, bar_size)
+            bar_detected = False if detection_source == 2 else True
             if left_x is not None and right_x is not None:
                 bar_size = right_x - left_x
                 bar_center = left_x + int(bar_size / 2)
@@ -7020,6 +7085,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         last_fish_x2 = 0
         last_error1 = 0
         last_error2 = 0
+        bar_size1 = 0
+        bar_size2 = 0
         last_time = time.perf_counter()
         while self.macro_running:
             # Check If Dxcam Is Available
@@ -7049,70 +7116,23 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             if fish_x2 is None:
                 fish_detected2 = False
             # Left and Right bar detection
-            # Bar 1
-            left_x1, left_y1 = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 1)
-            right_x1, right_y1 = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 2)
-            if left_x1 == None:
-                left_x1, left_y1 = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 2)
-            if right_x1 == None:
-                right_x1, right_y1 = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 1)
-            # Bar 2
-            left_x2, left_y2 = self.pixel_search_all(fish_img2, "bar_color", "bar_tolerance", 0, 1)
-            right_x2, right_y2 = self.pixel_search_all(fish_img2, "bar_color", "bar_tolerance", 1, 2)
-            if left_x2 == None:
-                left_x2, left_y2 = self.pixel_search_all(fish_img2, "bar_color", "bar_tolerance", 0, 2)
-            if right_x2 == None:
-                right_x2, right_y2 = self.pixel_search_all(fish_img2, "bar_color", "bar_tolerance", 1, 1)
-            bar_detected = True
-            bar_detected2 = True
-            # Bar 1 — fill missing edge from last known size, then compute center from its own edges
-            if left_x1 is None and right_x1 is not None and last_bar_size1:
-                left_x1 = right_x1 - last_bar_size1
-            elif right_x1 is None and left_x1 is not None and last_bar_size1:
-                right_x1 = left_x1 + last_bar_size1
+            left_x1, right_x1, detection_source = self.find_bar_edges(fish_img, fish_width, last_left_x1, last_right_x1, last_bar_center1, last_bar_size1, bar_size1)
+            left_x2, right_x2, detection_source2 = self.find_bar_edges(fish_img2, fish_width2, last_left_x2, last_right_x2, last_bar_center2, last_bar_size2, bar_size2)
+            bar_detected = False if detection_source == 2 else True
+            bar_detected2 = False if detection_source2 == "None" else True
+            # Bar Size Calculations
             if left_x1 is not None and right_x1 is not None:
                 bar_size1 = abs(right_x1 - left_x1)
                 bar_center1 = left_x1 + int(bar_size1 / 2)
             else:
-                # Try arrow for bar 1
-                arrow_x1, arrow_y1 = self.pixel_search_all(fish_img, "arrow_color", "arrow_tolerance")
-                if arrow_x1 is not None and last_bar_size1:
-                    if arrow_x1 < last_bar_center1:
-                        left_x1 = arrow_x1
-                        right_x1 = arrow_x1 + last_bar_size1
-                    else:
-                        right_x1 = arrow_x1
-                        left_x1 = right_x1 - last_bar_size1
-                    bar_size1 = abs(right_x1 - left_x1)
-                    bar_center1 = left_x1 + int(bar_size1 / 2)
-                else:
-                    bar_detected = False
-                    bar_size1 = last_bar_size1
-                    bar_center1 = last_bar_center1
-            # Bar 2 — same logic, using its own edges (not bar 1's)
-            if left_x2 is None and right_x2 is not None and last_bar_size2:
-                left_x2 = right_x2 - last_bar_size2
-            elif right_x2 is None and left_x2 is not None and last_bar_size2:
-                right_x2 = left_x2 + last_bar_size2
+                bar_size1 = last_bar_size1 if last_bar_size1 is not None else 0
+                bar_center1 = last_bar_center1 if last_bar_center1 is not None else 0
             if left_x2 is not None and right_x2 is not None:
                 bar_size2 = abs(right_x2 - left_x2)
                 bar_center2 = left_x2 + int(bar_size2 / 2)
             else:
-                # Try arrow for bar 2
-                arrow_x2, arrow_y2 = self.pixel_search_all(fish_img2, "arrow_color", "arrow_tolerance")
-                if arrow_x2 is not None and last_bar_size2:
-                    if arrow_x2 < last_bar_center2:
-                        left_x2 = arrow_x2
-                        right_x2 = arrow_x2 + last_bar_size2
-                    else:
-                        right_x2 = arrow_x2
-                        left_x2 = right_x2 - last_bar_size2
-                    bar_size2 = abs(right_x2 - left_x2)
-                    bar_center2 = left_x2 + int(bar_size2 / 2)
-                else:
-                    bar_detected2 = False
-                    bar_size2 = last_bar_size2
-                    bar_center2 = last_bar_center2
+                bar_size2 = last_bar_size2 if last_bar_size2 is not None else 0
+                bar_center2 = last_bar_center2 if last_bar_center2 is not None else 0
             # Track inside for catch rate (same as normal for dual)
             currently_inside1 = False
             if left_x1 is not None and right_x1 is not None and fish_x1 is not None:
@@ -7173,7 +7193,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             if bag_spam_cycle == 5:
                 bag_spam_cycle = 0
                 if bag_spam == True:
-                    self._send_key(equipment_bag_slot)
+                    self._send_key(equipment_bag_slot, float(self.scan_delay / 3))
                 if lock_cursor == True:
                     mouse_controller.position = (int(shake_x / scale), int(shake_y / scale))
             # Restore From Cache
@@ -7836,10 +7856,10 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         prev_bar_center = None
         bar_velocity = 0.0
         initial_target_gap = None
-        last_target_left_x = None
-        last_target_right_x = None
-        last_left_bar_x = None
-        last_right_bar_x = None
+        last_fish_left_x = None
+        last_fish_right_x = None
+        last_left_x = None
+        last_right_x = None
         last_error = None
         last_target_x = None
         time.sleep(0.1)
@@ -7924,20 +7944,20 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 # Compute left/right target (approximate from center; gap memory helps when available)
                 target_middle_x = icon_center_x
                 # Use detected bar edges directly
-                left_bar_x = bar_left_x if bar_left_x is not None else (bar_center_x - 1)
-                right_bar_x = bar_right_x if bar_right_x is not None else (bar_center_x + 1)
-                bar_middle_x = (left_bar_x + right_bar_x) / 2.0
+                left_x = bar_left_x if bar_left_x is not None else (bar_center_x - 1)
+                right_x = bar_right_x if bar_right_x is not None else (bar_center_x + 1)
+                bar_middle_x = (left_x + right_x) / 2.0
 
                 # Initialize target gap on first valid frame
                 if initial_target_gap is None and bar_left_x is not None and bar_right_x is not None:
-                    initial_target_gap = abs(right_bar_x - left_bar_x)
-                    last_target_left_x = target_middle_x - initial_target_gap / 2.0
-                    last_target_right_x = target_middle_x + initial_target_gap / 2.0
-                    last_left_bar_x = left_bar_x
-                    last_right_bar_x = right_bar_x
+                    initial_target_gap = abs(right_x - left_x)
+                    last_fish_left_x = target_middle_x - initial_target_gap / 2.0
+                    last_fish_right_x = target_middle_x + initial_target_gap / 2.0
+                    last_left_x = left_x
+                    last_right_x = right_x
 
                 # Edge detection using bar_ratio
-                current_bar_width = abs(right_bar_x - left_bar_x)
+                current_bar_width = abs(right_x - left_x)
                 edge_threshold = current_bar_width * bar_ratio_from_side if current_bar_width > 0 else width * 0.5 * bar_ratio_from_side
                 target_at_left_edge = target_middle_x < edge_threshold
                 target_at_right_edge = target_middle_x > (width - edge_threshold)
@@ -7963,7 +7983,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     d_term = -kd * damping_multiplier * bar_velocity
 
                     control_signal = max(-1, min(1, p_term + d_term))
-                    if left_bar_x <= icon_center_x <= right_bar_x:
+                    if left_x <= icon_center_x <= right_x:
                         should_hold = control_signal > 0
                     else:
                         should_hold = error > 0
@@ -7971,8 +7991,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     # Update PD memory
                     last_error = error
                     last_target_x = target_middle_x
-                    last_left_bar_x = left_bar_x
-                    last_right_bar_x = right_bar_x
+                    last_left_x = left_x
+                    last_right_x = right_x
 
                 # Execute mouse control only on state change
                 desired_hold = should_hold
@@ -8053,6 +8073,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         velocity_smoothing = min(max(abs(float(self.vars["velocity_smoothing"])), 0.01), 1.0)
         # Utility Settings
         pinion_note_ratio = float(self.vars["pinion_note_ratio"])
+        conf_threshold = float(self.vars.get("model_confidence", 0.75))
         # State Flags & Timers
         is_initial_run = True
         bar_detected = False
@@ -8061,19 +8082,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         self.ever_note_out_high = False
         pinion_note_ratio_2 = 0
         last_time = time.perf_counter()
-        # Teleport Detection Variables  Prevent Sudden Jumps Unless Consistent
-        # Use Percentage-Based Threshold: If Line Moves > 50% Of Screen Width, It'S Likely Detection Error
-        # At 1032Px Width, 50%  ~516Px, Which Catches Major Detection Errors While Allowing Natural Movement
-        TELEPORT_THRESHOLD_PERCENT = 0.50  # 50% of fish area width
-        TELEPORT_THRESHOLD = int(fish_center_x_relative * TELEPORT_THRESHOLD_PERCENT)  # Convert to pixels
-        TELEPORT_CONFIRM_TIME = 0.15  # Time in seconds to confirm a teleport (150ms)
-        # Tracking For Potential Teleports
-        potential_teleport_target_left = None
-        potential_teleport_target_right = None
-        potential_teleport_left_bar = None
-        potential_teleport_right_bar = None
-        teleport_first_detected_time = None
-        initial_target_gap = None
         # Current Minigame Frame Tracking
         bar_size = 0
         bar_center = 0
@@ -8091,12 +8099,17 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         last_bar_center = fish_center_x_relative
         last_bar_size = 0
         last_error = 0
+        pinion_kd_multiplier = 0
         # Velocities & Mechanics
         bag_spam_cycle = 0
         color_check_bar_velocity = 0.0
         color_check_target_velocity = 0.0
-        time.sleep(0.1)
+        initial_target_gap = None
         last_valid_shape_name = "None"
+        # YOLO check
+        if fishing_mode == "yolo":
+            if not self._load_yolo_model():
+                raise RuntimeError("YOLO model not installed/missing")
         # Loop
         while self.macro_running:
             current_time = time.perf_counter()
@@ -8118,7 +8131,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 fish_img = self.capture_frame[fish_top:fish_bottom, fish_left:fish_right]
                 friend_img = self.capture_frame[friend_top:friend_bottom, friend_left:friend_right]
                 noiseform_img = self.capture_frame[noiseform_top:noiseform_bottom, noiseform_left:noiseform_right]
-                frame_interpolation = False
             # Reset Per-Frame Detection So A Failed Line Scan Cannot
             # Reuse Stale Coordinates From The Previous Iteration.
             left_x = None
@@ -8131,181 +8143,86 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 fish_detected = True
             else:
                 fish_detected = False
-            # Bar Detection (Color, Line or Both)
+            # Bar Detection (Color, Line or YOLO)
             if fishing_mode == "color":
-                left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 1)
-                right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 2)
-                if left_x == None:
-                    left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 2)
-                if right_x == None:
-                    right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 1)
-                # print(f"Raw coordinates: {left_x}, {right_x}, {fish_x}")
-                # Check If We Should Scan For Arrows
-                if left_x is not None and right_x is not None:
-                    bar_detected = True
-                    self.status_overlay.set_line(1, "Detection Source: ", "Bar")
-                elif left_x is not None and (last_right_x is not None or last_bar_size):
-                    # Only The Left Edge Was Found — Keep The Bar Live And
-                    # Fill The Missing Right Edge From Last Size / Last Right.
-                    if last_bar_size:
-                        right_x = left_x + last_bar_size
-                    elif last_right_x is not None:
-                        right_x = last_right_x
-                    bar_detected = True
-                elif right_x is not None and (last_left_x is not None or last_bar_size):
-                    # Only The Right Edge Was Found — Fill The Missing Left.
-                    if last_bar_size:
-                        left_x = right_x - last_bar_size
-                    elif last_left_x is not None:
-                        left_x = last_left_x
-                    bar_detected = True
-                else:
-                    # Try Arrow
-                    bar_detected = False
-                    # Bars Not Found - Scan For Arrows
-                    arrow_x, arrow_y = self.pixel_search_all(fish_img, "arrow_color", "arrow_tolerance")
-                    try: last_bar_size = float(last_bar_size)
-                    except: last_bar_size = 0
-                    try: last_bar_center = float(last_bar_center)
-                    except: last_bar_center = 0
-                    # Reconstruct Missing Bar Edge From Previous Geometry Instead Of Mouse State
-                    if arrow_x is not None:
-                        # Treat 0 As Unknown To Match The Previous None Semantics
-                        if last_left_x == 0:
-                            last_left_x = None
-                        if last_right_x == 0:
-                            last_right_x = None
-                    if arrow_x is not None:
-                        # If we have previous bar data, determine which side the arrow is on
-                        bar_detected = True
-                        if last_bar_center is not None and bar_size is not None and bar_size > 0:
-                            arrow_on_left_side = arrow_x < last_bar_center
-                            dist_to_left = abs(arrow_x - last_left_x) if last_left_x is not None else fish_width
-                            dist_to_right = abs(arrow_x - last_right_x) if last_right_x is not None else fish_width
-                            if bar_size is not None:
-                                proximity_threshold = int(bar_size / 4)
-                            else:
-                                proximity_threshold = int(last_bar_size / 4)
-                            # Flip decision if wrong
-                            if arrow_on_left_side:
-                                if dist_to_right < dist_to_left and dist_to_right < proximity_threshold:
-                                    # Arrow is actually closer to RIGHT bar - we were wrong!
-                                    arrow_on_left_side = False  # Flip the decision
-                            else:
-                                if dist_to_left < dist_to_right and dist_to_left < proximity_threshold:
-                                    # Arrow is actually closer to LEFT bar - we were wrong!
-                                    arrow_on_left_side = True  # Flip the decision
-                            if arrow_on_left_side:
-                                left_x = arrow_x
-                                right_x = last_right_x
-                                if right_x is None:
-                                    right_x = left_x + last_bar_size
-                            else:
-                                right_x = arrow_x
-                                left_x = last_left_x
-                                if left_x is None:
-                                    left_x = right_x - last_bar_size
-                            self.status_overlay.set_line(1, "Detection Source: ", "Arrows (Last center found)")
-                        # Fallback: Try to establish initial box size from previous positions
-                        elif last_left_x is not None and last_right_x is not None:
-                            bar_size = last_right_x - last_left_x
-                            last_bar_center = (last_left_x + last_right_x) / 2
-                            # Determine side based on arrow position relative to last center
-                            if arrow_x < last_bar_center:
-                                left_x = arrow_x
-                                right_x = left_x + bar_size
-                            else:
-                                right_x = arrow_x
-                                left_x = right_x - bar_size
-                            self.status_overlay.set_line(1, "Detection Source: ", "Arrows (Cache found)")
-                    else:
-                        # Use Cache
-                        bar_detected = False
-                        self.status_overlay.set_line(1, "Detection Source: ", "Cache")
+                left_x, right_x, detection_source = self.find_bar_edges(fish_img, fish_width, last_left_x, last_right_x, last_bar_center, last_bar_size, bar_size)
+                bar_detected = False if detection_source == 2 else True
                 if left_x is not None and right_x is not None:
                     bar_center = int((left_x + right_x) / 2)
                     bar_size = right_x - left_x
+                    self.status_overlay.set_line(1, "Detection Source: ", "Bar")
                 else:
                     bar_center = 0
                     bar_size = 0
+                    self.status_overlay.set_line(1, "Detection Source: ", "Cache")
             elif fishing_mode == "line":
-                # Line Mode: Handle Cache Logic Inside The Branch
-                line_coords = self._detect_lines_in_frame(fish_img)
-                bar_detected = False
-                fish_detected = False
-                if len(line_coords) > 2:
+                # Line Mode
+                lines = sorted(self._detect_lines_in_frame(fish_img))
+                fish_center_x_relative = int(fish_center_x_relative)
+                if len(lines) > 2:
                     if is_initial_run or initial_target_gap is None:
-                        # Initial Run: Find 2 Closest Lines To Center As Target Lines
-                        distance_coords = sorted([(abs(coord - fish_center_x_relative), coord) for coord in line_coords], key=lambda x: x[0])
+                        # Initial Run: Find the 4 closest lines to the center
+                        distance_coords = sorted([(abs(coord - fish_center_x_relative), coord) for coord in lines], key=lambda x: x[0])
                         target_pair = sorted([distance_coords[0][1], distance_coords[1][1]])
                         fish_x = target_pair[0]
                         fish_x2 = target_pair[1]
                         initial_target_gap = fish_x2 - fish_x
-                        # Find Bars - Closest To Left Of Left Target, Closest To Right Of Right Target
-                        left_candidates = [x for x in line_coords if x < fish_x]
-                        right_candidates = [x for x in line_coords if x > fish_x2]
+
+                        # Find bars - closest to left of left target, closest to right of right target
+                        left_candidates = [x for x in lines if x < fish_x]
+                        right_candidates = [x for x in lines if x > fish_x2]
+                        
                         left_x = max(left_candidates) if left_candidates else fish_x
                         right_x = min(right_candidates) if right_candidates else fish_x2
-                        if int(fish_width / 50) < (fish_x2 - fish_x):
-                            fish_x2 = fish_x + int(fish_width / 50)
-                            right_x = target_pair[1]
-                        # Store For Next Run
-                        last_fish_x = fish_x
-                        last_fish_x2 = fish_x2
-                        last_left_x = left_x
-                        last_right_x = right_x
-                        # print(f"📏 Initial: Target=({fish_x}, {fish_x2}), Gap={initial_target_gap}, Bars=({left_x}, {right_x})")
-                        self.status_overlay.set_line(1, "Initial Positions: ", f"{fish_x}, {left_x}, {right_x}")
-                        is_initial_run = False
                     else:
-                        # Subsequent Runs: Simple Rules
-                        # Rule 1: Find Pair With Gap Matching initial_target_gap
-                        best_gap_diff = float('inf')
+                        # Subsequent Runs: simple rules
+                        # Fish: Line pairs with smallest gap (if smallest gap is larger than biggest gap by 4x keep old positions)
+                        best_gap_diff = fish_width # infinite
                         fish_x = last_fish_x
                         fish_x2 = last_fish_x2
-                        for i in range(len(line_coords) - 1):
-                            curr_left = line_coords[i]
-                            curr_right = line_coords[i + 1]
+                        for i in range(len(lines) - 1):
+                            curr_left = lines[i]
+                            curr_right = lines[i + 1]
                             curr_gap = curr_right - curr_left
                             gap_diff = abs(curr_gap - initial_target_gap)
+
                             if gap_diff < best_gap_diff:
                                 best_gap_diff = gap_diff
                                 fish_x = curr_left
                                 fish_x2 = curr_right
-                        # If Best Gap Is More Than 4X Initial Gap, Keep Old Positions
-                        if fish_x is not None and fish_x2 is not None:
-                            actual_gap = fish_x2 - fish_x
-                        else:
-                            actual_gap = 6 * (SCREEN_WIDTH / 1920)
+                        # If best gap is more than 4x initial gap, keep old positions
+                        actual_gap = fish_x2 - fish_x
                         if actual_gap > initial_target_gap * 4:
                             fish_x = last_fish_x
                             fish_x2 = last_fish_x2
-                        # Rule 2: Bars  Line Closest To Old Bar Position
-                        # Critical: Exclude Target Lines From Bar Candidates
-                        other_lines = [x for x in line_coords if x != fish_x and x != fish_x2]
+                        # Bar: Line pairs closest to old positions (with validation)
+                        other_lines = [x for x in lines if x != fish_x and x != fish_x2]
                         if len(other_lines) >= 2:
-                            # We Have At Least 2 Nontarget Lines - Pick Closest To Last Positions
+                            # We have at least 2 non-target lines - pick closest to last positions
                             if last_left_x is not None:
                                 left_x = min(other_lines, key=lambda x: abs(x - last_left_x))
                             else:
                                 left_x = other_lines[0]
-                            # Find Closest To Last Right Bar (Excluding The One We Picked For Left)
+                            
+                            # Find closest to last right bar (excluding the one we picked for left)
                             remaining_lines = [x for x in other_lines if x != left_x]
                             if remaining_lines and last_right_x is not None:
                                 right_x = min(remaining_lines, key=lambda x: abs(x - last_right_x))
                             elif remaining_lines:
                                 right_x = remaining_lines[0]
                             else:
-                                # Should Not Happen If Len(Other_Lines) > 2
+                                # Should not happen if len(other_lines) >= 2
                                 right_x = last_right_x if last_right_x is not None else fish_x2
                         elif len(other_lines) == 1:
-                            # Only 3 Total Lines (2 Target + 1 Other)
-                            # Assign The Single Line To Closest Bar, Use Last Position For The Other
+                            # Only 3 total lines (2 target + 1 other)
+                            # Assign the single line to closest bar, use last position for the other
                             single_line = other_lines[0]
+                            
                             if last_left_x is not None and last_right_x is not None:
-                                # Determine Which Bar This Line Is Closer To
+                                # Determine which bar this line is closer to
                                 dist_to_left = abs(single_line - last_left_x)
                                 dist_to_right = abs(single_line - last_right_x)
+                                
                                 if dist_to_left < dist_to_right:
                                     left_x = single_line
                                     right_x = last_right_x  # Use last position
@@ -8313,102 +8230,55 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                                     right_x = single_line
                                     left_x = last_left_x  # Use last position
                             else:
-                                # No Previous Positions - Just Assign To Left Bar
+                                # No previous positions - just assign to left bar
                                 left_x = single_line
                                 right_x = fish_x2  # Fallback
                         else:
-                            # No Other Lines Besides Targets (Only 2 Total Lines)
-                            # Use Last Known Bar Positions Only  Never Use Target Lines As Bars
+                            # No other lines besides targets (only 2 total lines)
+                            # Use last known bar positions ONLY - never use target lines as bars
                             left_x = last_left_x if last_left_x is not None else fish_x
                             right_x = last_right_x if last_right_x is not None else fish_x2
-                    # Percentage-Based Anti-Teleport Validation
-                    # Check If Lines Jumped More Than Threshold (Likely Detection Error Or Occlusion)
-                    if last_fish_x is not None and last_fish_x2 is not None:
-                        # Calculate Actual Jump Distances
-                        try: fish_x = float(fish_x)
-                        except: fish_x = fish_width / 2
-                        try: fish_x2 = float(fish_x2)
-                        except: fish_x2 = fish_width / 2
-                        try: left_x = float(left_x)
-                        except: left_x = fish_width / 2
-                        try: right_x = float(right_x)
-                        except: right_x = fish_width / 2
-                        target_left_jump = abs(fish_x - last_fish_x)
-                        target_right_jump = abs(fish_x2 - last_fish_x2)
-                        left_bar_jump = abs(left_x - last_left_x) if last_left_x is not None else 0
-                        right_bar_jump = abs(right_x - last_right_x) if last_right_x is not None else 0
-                        max_jump = max(target_left_jump, target_right_jump, left_bar_jump, right_bar_jump)
-                        # If Movement Exceeds Threshold Percentage Of Screen Width, It Might Be A Teleport
-                        if max_jump > TELEPORT_THRESHOLD:
-                            # Potential Teleport - Check If It'S Consistent At This New Position
-                            if (potential_teleport_target_left == fish_x and potential_teleport_target_right == fish_x2 and potential_teleport_left_bar == left_x and potential_teleport_right_bar == right_x):
-                                # Same Position Detected Again - Track Time
-                                if teleport_first_detected_time is None:
-                                    teleport_first_detected_time = current_time
-                                # Check If Teleport Has Been Consistent Long Enough
-                                time_since_first_detection = current_time - teleport_first_detected_time
-                                if time_since_first_detection >= TELEPORT_CONFIRM_TIME:
-                                    # Teleport Confirmed - Accept New Positions
-                                    # print(f"⚠️ TELEPORT CONFIRMED after {time_since_first_detection:.3f}s - Accepting new positions (jump: {max_jump:.0f}px > {TELEPORT_THRESHOLD}px threshold)")
-                                    self.status_overlay.set_line(1, "Teleport confirmed after: ", time_since_first_detection)
-                                    last_fish_x = fish_x
-                                    last_fish_x2 = fish_x2
-                                    last_left_x = left_x
-                                    last_right_x = right_x
-                                    # Reset Teleport Tracking
-                                    potential_teleport_target_left = None
-                                    potential_teleport_target_right = None
-                                    potential_teleport_left_bar = None
-                                    potential_teleport_right_bar = None
-                                    teleport_first_detected_time = None
-                                else:
-                                    # Still Confirming - Use Old Positions For Tracking
-                                    self.status_overlay.set_line(1, "Potential Teleport: ", f"{max_jump:.0f}px > {TELEPORT_THRESHOLD}px")
-                                    # print(f"⏳ Potential teleport (jump: {max_jump:.0f}px > {TELEPORT_THRESHOLD}px, confirming: {time_since_first_detection:.3f}s/{TELEPORT_CONFIRM_TIME}s) - Using last positions")
-                                    fish_x = last_fish_x
-                                    fish_x2 = last_fish_x2
-                                    left_x = last_left_x
-                                    right_x = last_right_x
-                            else:
-                                # New Potential Teleport Position - Start Tracking
-                                potential_teleport_target_left = fish_x
-                                potential_teleport_target_right = fish_x2
-                                potential_teleport_left_bar = left_x
-                                potential_teleport_right_bar = right_x
-                                teleport_first_detected_time = current_time
-                                # Use Old Positions While Confirming
-                                self.status_overlay.set_line(1, "New Teleport: ", f"{max_jump:.0f}px > {TELEPORT_THRESHOLD}px")
-                                # print(f"🔍 New teleport candidate detected (jump: {max_jump:.0f}px > {TELEPORT_THRESHOLD}px threshold) - Starting confirmation")
-                                fish_x = last_fish_x
-                                fish_x2 = last_fish_x2
-                                left_x = last_left_x
-                                right_x = last_right_x
-                        else:
-                            # Normal Movement - Accept Immediately And Reset Teleport Tracking
-                            last_fish_x = fish_x
-                            last_fish_x2 = fish_x2
-                            last_left_x = left_x
-                            last_right_x = right_x
-                            potential_teleport_target_left = None
-                            potential_teleport_target_right = None
-                            potential_teleport_left_bar = None
-                            potential_teleport_right_bar = None
-                            teleport_first_detected_time = None
-                    else:
-                        # First Run - Just Accept Positions
-                        last_fish_x = fish_x
-                        last_fish_x2 = fish_x2
-                        last_left_x = left_x
-                        last_right_x = right_x
-                # Line Mode Previously Never Set Bar_Detected / Bar_Center, So
-                # The Overlay Could Move (left_x/right_x) While Predictive
-                # Velocity Stayed At 0 (Bar_Center Frozen At Last_Bar_Center).
-                if left_x is not None and right_x is not None:
-                    bar_detected = True
+                    # Edge Stuck Check (prevent bar from being frozen at the edge)
                     bar_size = right_x - left_x
-                    bar_center = (left_x + right_x) / 2.0
-                if fish_x is not None:
-                    fish_detected = True
+                    last_bar_size = last_right_x - last_left_x
+                    if bar_size > last_bar_size:
+                        # Case 1: Left bar stuck at left edge
+                        if left_x < 10:
+                            left_x = lines[1]
+                        elif right_x > (fish_width - 10):
+                            right_x = lines[len(lines) - 1]
+
+                bar_detected = True if left_x is not None and right_x is not None else False
+                fish_detected = True if fish_x is not None and fish_x2 is not None else False
+                if left_x is not None and right_x is not None:
+                    if right_x < left_x:
+                        left_x, right_x = right_x, left_x
+                if fish_x is not None and fish_x2 is not None:
+                    if fish_x2 < fish_x:
+                        fish_x, fish_x2 = fish_x2, fish_x
+                self.status_overlay.set_line(1, "Initial Fish Gap: ", initial_target_gap)
+            elif fishing_mode == "yolo":
+                yolo_results = self.yolo_model.predict(fish_img, conf=conf_threshold, verbose=False)
+                if len(yolo_results) > 0 and len(yolo_results[0].boxes) > 0:
+                    for box in yolo_results[0].boxes:
+                        cls_id = int(box.cls[0])
+                        class_name = yolo_results[0].names[cls_id]
+                        
+                        if class_name.lower() in ["icon", "bar"]:
+                            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
+                            
+                            if class_name.lower() == "icon":
+                                fish_x = int((x1 + x2) / 2)
+                            elif class_name.lower() == "bar":
+                                left_x = int(x1)
+                                right_x = int(x2)
+                    bar_size = right_x - left_x
+                    bar_center = (left_x + right_x) // 2
+                    bar_detected = True
+                else:
+                    bar_size = 0
+                    bar_center = 0
+                    bar_detected = False
             # Friend And Fish Restart
             if restart_method == "friend_area":
                 friend_x, friend_y = self.pixel_search_all(friend_img, "friends_color", "friends_tolerance")
@@ -8490,11 +8360,12 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 if note_x is not None and note_y is not None:
                     note_y_ratio = round(float(note_y / note_height), 2)
                     pinion_error = abs((bar_center - note_x) / fish_width)
-                    if pinion_error > 0.4:
-                        pinion_note_ratio_2 = pinion_note_ratio / 2
+                    required_note_y_ratio = min(abs(1 - pinion_error), 0.4)
+                    if note_y_ratio > required_note_y_ratio:
+                        pinion_kd_multiplier = 0
                     else:
-                        pinion_note_ratio_2 = pinion_note_ratio
-                    if note_y_ratio > pinion_note_ratio_2:
+                        pinion_kd_multiplier = pinion_error / 10
+                    if note_y_ratio > pinion_note_ratio:
                         fish_x = note_x
                 else:
                     note_y_ratio = 0.0
@@ -8615,35 +8486,22 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 bar_center = (left_x + right_x) / 2.0
             # Fish Overlay
             if fish_overlay == True:
-                if fishing_mode == "color":
+                self.fish_overlay.draw(
+                    x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color="green",
+                    show_bar_center=True
+                )
+                if left_boundary is not None:
                     self.fish_overlay.draw(
-                        x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color="green",
-                        show_bar_center=True
+                        x1=left_boundary, y1=overlay_height*0.15, x2=left_boundary + 15, y2=overlay_height*0.85, color="lightblue"
                     )
-                    if left_boundary is not None:
-                        self.fish_overlay.draw(
-                            x1=left_boundary, y1=overlay_height*0.15, x2=left_boundary + 15, y2=overlay_height*0.85, color="lightblue"
-                        )
-                    if right_boundary is not None:
-                        self.fish_overlay.draw(
-                            x1=right_boundary - 15, y1=overlay_height*0.15, x2=right_boundary, y2=overlay_height*0.85, color="lightblue"
-                        )
-                    if fish_x is not None:
-                        self.fish_overlay.draw(
-                            x1=fish_x, y1=overlay_height*0.15, x2=fish_x + 10, y2=overlay_height*0.85, color="red"
-                        )
-                else:
-                    if bar_center > 0 and bar_size > 0 and fish_x > 0:
-                        self.fish_overlay.draw(
-                            x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color="green",
-                            show_bar_center=True
-                        )
-                        self.fish_overlay.draw(
-                            x1=fish_x, y1=overlay_height*0.15, x2=fish_x + 10, y2=overlay_height*0.85, color="red",
-                        )
-                    else:
-                        for pos in range(len(line_coords)):
-                            self.fish_overlay.draw(x1=line_coords[pos], y1=overlay_height*0.15, x2=line_coords[pos], y2=overlay_height*0.85, color="green")
+                if right_boundary is not None:
+                    self.fish_overlay.draw(
+                        x1=right_boundary - 15, y1=overlay_height*0.15, x2=right_boundary, y2=overlay_height*0.85, color="lightblue"
+                    )
+                if fish_x is not None:
+                    self.fish_overlay.draw(
+                        x1=fish_x, y1=overlay_height*0.15, x2=fish_x + 10, y2=overlay_height*0.85, color="red"
+                    )
             # Time Delta Is Measured Between Captured Frames.
             time_delta = current_time - last_time
             if time_delta < 0.001:
@@ -8668,10 +8526,11 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                         p_term_multiplier = time_delta / self.scan_delay
                         p_term = int(error / p_term_multiplier) * kp
                         d_term = ((error - last_error) / time_delta) * kd
-                        control_signal = p_term + d_term
                         # Tracking Override: If notes are detected use simple tracking
                         if special_rod != "none" and not left_x <= fish_x <= right_x:
-                            control_signal = error
+                            control_signal = p_term + max(-100, min(d_term * pinion_kd_multiplier, 100))
+                        else:
+                            control_signal = p_term + d_term
                         last_error = error
                 elif controller_mode == "steady":
                     # ASYMMETRIC DAMPING CONTROL

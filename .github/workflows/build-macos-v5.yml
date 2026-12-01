@@ -23,14 +23,14 @@ jobs:
 
             - name: Build with PyInstaller
               run: |
-                  pyinstaller --onedir --windowed --icon="icon.icns" --strip "SolarFishingV5.py"
+                  pyinstaller --onedir --windowed --icon="icon.icns" --strip "SolarFishing.py"
 
             - name: Check dist contents
               run: |
                   ls -lh dist
                   echo "Contents of dist:"
                   ls -la dist/
-                  ls -la dist/SolarFishingV5
+                  ls -la dist/SolarFishing
 
             - name: Create DMG from .app bundle
               run: |
@@ -38,17 +38,17 @@ jobs:
                   echo "Found app at: $APP_PATH"
                   
                   hdiutil create \
-                    -volname "SolarFishingV5" \
+                    -volname "SolarFishing" \
                     -srcfolder "$APP_PATH" \
                     -ov \
                     -format UDZO \
-                    SolarFishingV5.dmg
+                    SolarFishing.dmg
                   
                   echo "DMG created:"
-                  ls -lh SolarFishingV5.dmg
+                  ls -lh SolarFishing.dmg
 
             - name: Upload DMG artifact
               uses: actions/upload-artifact@v4
               with:
-                  name: SolarFishingV5-macOS
-                  path: SolarFishingV5.dmg
+                  name: SolarFishing-macOS
+                  path: SolarFishing.dmg

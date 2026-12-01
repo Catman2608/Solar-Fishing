@@ -3061,7 +3061,7 @@ class GeometryDetector:
         return found
 
     def detect(self, frame, fish_colors=None, fish_tol=0, now=None):
-        result = {'target_line_x': None, 'target_left_x': None, 'target_right_x': None, 'target_middle_x': None, 'bar_left_x': None, 'bar_right_x': None, 'source': 'noiseform'}
+        result = {'target_line_x': None, 'target_left_x': None, 'fish_right_x': None, 'target_middle_x': None, 'bar_left_x': None, 'bar_right_x': None, 'source': 'noiseform'}
         if now is not None and self._last_seen is not None and now - self._last_seen > self.FORGET_AFTER:
             self.reset()
         self._dt = now - self._last_seen if now is not None and self._last_seen is not None else None
@@ -3120,7 +3120,7 @@ class GeometryDetector:
             )
             middle = (pick[0] + pick[1]) // 2
             self.fish = middle
-            result.update(target_left_x=int(pick[0]), target_right_x=int(pick[1]), target_middle_x=int(middle), target_line_x=int(middle))
+            result.update(target_left_x=int(pick[0]), fish_right_x=int(pick[1]), target_middle_x=int(middle), target_line_x=int(middle))
         return result
 
 class _NoiseformGimmick:
@@ -3449,10 +3449,7 @@ class Api:
         except Exception as e:
             self.set_status(f"Key Listener error: {e}")
         # Store Screen Width And Height To Use Later
-        SCREEN_WIDTH = SCREEN_WIDTH
-        SCREEN_HEIGHT = SCREEN_HEIGHT
-        SCREEN_LEFT = SCREEN_LEFT
-        SCREEN_TOP = SCREEN_TOP
+
         self.SCREEN_SCALE = ((SCREEN_WIDTH / 1920) + (SCREEN_HEIGHT / 1080)) / 2
         # Macro State
         self.macro_running = False

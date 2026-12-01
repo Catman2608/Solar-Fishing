@@ -8,10 +8,10 @@ pyinstaller --onedir --windowed \
   --add-data "ui:ui" \
   --add-data "images:images" \
   --add-data "configs:configs" \
-  "SolarFishingV5.py"
+  "SolarFishing.py"
 
 Windows command:
-pyinstaller --onefile --windowed --icon="icon.ico" "SolarFishingV5.py"
+pyinstaller --onefile --windowed --icon="icon.ico" "SolarFishing.py"
 
 Step 3: Sign the bundle (not required but I don’t know if it will interfere with the unauthorized build warning or not)
 codesign --force --deep --sign - /Users/YourName/directory/SolarFishing/dist/SolarFishing
@@ -24,6 +24,6 @@ hdiutil create -volname "VolumeName" -srcfolder cd /Users/YourName/directory/Sol
 For me, the first line of code in the terminal looks like this:
 cd "/Users/hoangphuc/Documents/Apps/Macros/Solar Fishing V5"
 Third line:
-codesign --force --deep --sign - /Users/hoangphuc/Documents/Apps/Macros/Solar\ Fishing\ V5/dist/SolarFishingV5.app 
+codesign --force --deep --sign - /Users/hoangphuc/Documents/Apps/Macros/Solar\ Fishing\ V5/dist/SolarFishing.app 
 Fourth line:
 hdiutil create -volname "macOS.dmg" -srcfolder "/Users/hoangphuc/Documents/Apps/Macros/Solar Fishing V5/dist" -ov -format UDZO SolarFishing.dmg

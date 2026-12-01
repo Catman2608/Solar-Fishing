@@ -46,16 +46,16 @@ jobs:
 
             - name: Build Linux executable with PyInstaller
               run: |
-                  pyinstaller --onefile --windowed SolarFishingV5.py --name SolarFishingV5 --icon="icon.ico"
+                  pyinstaller --onefile --windowed SolarFishing.py --name SolarFishing --icon="icon.ico"
 
             - name: List dist contents
               run: |
                   ls -la dist/
-                  ls -la dist/SolarFishingV5
+                  ls -la dist/SolarFishing
 
             - name: Upload Linux executable artifact
               uses: actions/upload-artifact@v4
               with:
                   name: Linux-Executable
-                  path: dist/SolarFishingV5
+                  path: dist/SolarFishing
                   if-no-files-found: error

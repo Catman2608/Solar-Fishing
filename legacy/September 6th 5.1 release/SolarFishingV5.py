@@ -445,17 +445,17 @@ def get_appdata_path():
 
                 os.path.expanduser("~"),
                 "Library", "Application Support",
-                "SolarFishingV5"
+                "SolarFishing"
             )
         elif sys.platform == "win32":
             return os.path.join(
 
                 os.path.expanduser("~"),
                 "AppData", "Roaming",
-                "SolarFishingV5"
+                "SolarFishing"
             )
         else:
-            return os.path.join(os.path.expanduser("~"), "SolarFishingV5")
+            return os.path.join(os.path.expanduser("~"), "SolarFishing")
     # Dev Mode → Project Directory
     return os.path.dirname(os.path.abspath(__file__))
 # Establish The Global Base Path For Solar Fishing V5
@@ -1543,10 +1543,7 @@ class Api:
         except Exception as e:
             self.set_status(f"Key Listener error: {e}")
         # Store Screen Width And Height To Use Later
-        SCREEN_WIDTH = SCREEN_WIDTH
-        SCREEN_HEIGHT = SCREEN_HEIGHT
-        SCREEN_LEFT = SCREEN_LEFT
-        SCREEN_TOP = SCREEN_TOP
+
         self.SCREEN_SCALE = ((SCREEN_WIDTH / 1920) + (SCREEN_HEIGHT / 1080)) / 2
         # Macro State
         self.macro_running = False

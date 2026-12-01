@@ -734,7 +734,7 @@ function updateButtonContrast() {
         getComputedStyle(document.documentElement)
         .getPropertyValue("--right-gradient")
         .trim();
-    const leftBrightness = getBrightness(normalizeHexColor(left) || "#3b82f6");
+    const leftBrightness = getBrightness(normalizeHexColor(left) || "#413bf5");
     const rightBrightness = getBrightness(normalizeHexColor(right) || "#8b5cf6");
     const average = (leftBrightness + rightBrightness) / 2;
     const textColor =

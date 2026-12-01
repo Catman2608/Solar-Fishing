@@ -11,7 +11,6 @@ import subprocess
 import requests
 import io
 import base64
-import warnings
 import time
 import sys
 import webbrowser
@@ -291,10 +290,6 @@ elif sys.platform == "darwin":
     # ScreenCaptureKit (preferred capture backend on macOS 12.3+)
     try:
         import ScreenCaptureKit as _SCK
-        try:
-            from Foundation import NSRunLoop
-        except:
-            NSRunLoop = None
         from ScreenCaptureKit import (
             SCShareableContent,
             SCContentFilter,
@@ -563,7 +558,7 @@ def _cm_time_make(value, timescale):
         # kCMTimeFlags_Valid = 1. Layout matches Apple's CMTime (24 bytes).
         import objc as _objc
         try:
-            cm_time = _objc.createStructType("CMTime", b"{CMTime=qiIq}", ["value", "timescale", "flags", "epoch"])
+            cm_time = _objc.createStructType("CMTime", b"{CMTime=qiIq}", ["value", "timescale", "flags", "epoch"],)
         except Exception:
             cm_time = _objc.lookUpStructType("CMTime")
         return cm_time(value, timescale, 1, 0)
@@ -816,7 +811,7 @@ if sys.platform == "darwin" and _SCK_AVAILABLE:
     except Exception:
         pass
 
-    
+    import warnings
     warnings.filterwarnings(
         "ignore",
         message=r"PyObjCPointer created:.*opaqueCMSampleBuffer",
@@ -867,8 +862,8 @@ if sys.platform == "darwin" and _SCK_AVAILABLE:
     except Exception:
         pass
 
-    
-    warnings.filterwarnings("ignore", message=r"PyObjCPointer created:.*opaqueCMSampleBuffer")
+    import warnings
+    warnings.filterwarnings("ignore", message=r"PyObjCPointer created:.*opaqueCMSampleBuffer",)
 # Validate Tesseract Path
 def get_tesseract_path(configured_path=None):
     """
@@ -1035,7 +1030,7 @@ def open_base_folder(folder=EDITABLE_PATH):
     else:  # Linux
         subprocess.run(["xdg-open", folder])
 # Central Area Definitions.  To Add A New Selectable Area:
-# 1. Add An Entry Below (Key, Color, Label, Default Ratios 0-1).
+# 1. Add An Entry Below (Key, Color, Label, Default Ratios 0–1).
 # 2. That'S It — Selector Ui, Save/Load, Defaults, And The Show/Hide Menu
 #      all pick it up automatically.  Use get_areas("your_key") later if needed.
 AREA_CONFIG = {
@@ -1100,7 +1095,7 @@ AREA_CONFIG = {
         "default": {"x": 0.0139, "y": 0.5006, "width": 0.2316, "height": 0.1276},
     },
 }
-# Display / Iteration Order (Also Used For Numberkey Toggles 1-9 In The Selector)
+# Display / Iteration Order (Also Used For Numberkey Toggles 1–9 In The Selector)
 AREA_ORDER = list(AREA_CONFIG.keys())
 class AreaSelector:
     HTML_FILE = os.path.join(UI_PATH, "area_selector.html")
@@ -1225,7 +1220,7 @@ class AreaSelector:
     def hide(self):
         """Destroys the current window instance completely.
         Clear _open BEFORE destroy so concurrent minigame threads that still
-        call clear()/draw()/_eval skip the disposed WebView2 and avoid
+        call clear()/draw_box()/_eval skip the disposed WebView2 and avoid
         ObjectDisposedException (logged by pywebview as 'Error occurred in script').
         Destroy is scheduled off the JS-API thread to avoid pywebview deadlock.
         """
@@ -1278,7 +1273,7 @@ class AreaSelector:
         self._visible_areas = {}
         visible_areas = []
         automation_mode = data["automation_mode"]
-        special_rod = data["special_rod"]
+        fishing_profile = data["fishing_profile"]
         if automation_mode == "fishing":
             visible_areas.append("fish")
             if data["shake_mode"] != "navigation":
@@ -1291,9 +1286,9 @@ class AreaSelector:
                 visible_areas.append("chat")
             if data["sovereign_recharge"] == True:
                 visible_areas.append("sovereign")
-            if special_rod == "noiseform":
+            if fishing_profile == "shapes":
                 visible_areas.append("noiseform")
-            elif special_rod == "lullaby":
+            elif fishing_profile == "metronome":
                 visible_areas.append("lullaby")
         elif automation_mode == "appraisal":
             visible_areas.append("appraisal_hotbar")
@@ -1435,7 +1430,7 @@ class AreaSelector:
             "window.fishOverlay && window.fishOverlay.saveAndClose()"
         )
 
-    def draw(self, x1, y1, x2, y2, color, show_bar_center=False, label=""):
+    def draw_box(self, x1, y1, x2, y2, color, show_bar_center=False, label=""):
         """Evaluates JS drawing contexts based on calculations inside the viewport.
         bar_center / box_size / canvas_offset are in physical pixels relative to
         the fish capture region; they are converted to logical CSS pixels for
@@ -1896,7 +1891,7 @@ class FishOverlay:
     def hide(self):
         """Destroys the current window instance completely.
         Clear _open BEFORE destroy so concurrent minigame threads that still
-        call clear()/draw()/_eval skip the disposed WebView2 and avoid
+        call clear()/draw_box()/_eval skip the disposed WebView2 and avoid
         ObjectDisposedException (logged by pywebview as 'Error occurred in script').
         Destroy is scheduled off the caller thread so a stop/hotkey/shutdown
         path cannot deadlock pywebview the way Eyedropper/AreaSelector did.
@@ -1933,7 +1928,7 @@ class FishOverlay:
     def clear(self):
         """Clears rendering elements inside the web view context."""
         self._eval("window.fishOverlay && window.fishOverlay.clear()")
-    def draw(self, x1, y1, x2, y2, color, show_bar_center=False):
+    def draw_box(self, x1, y1, x2, y2, color, show_bar_center=False):
         """Evaluates JS drawing contexts based on calculations inside the viewport.
         bar_center / box_size / canvas_offset are in physical pixels relative to
         the fish capture region; they are converted to logical CSS pixels for
@@ -2357,7 +2352,7 @@ class PointSelect:
 
     def pick_point(self, ratio_x, ratio_y):
         """Called by JS when the user clicks.
-        ratio_x / ratio_y are already normalized 0-1 relative to the overlay
+        ratio_x / ratio_y are already normalized 0–1 relative to the overlay
         viewport (computed in JS from clientX/Y ÷ innerWidth/Height)."""
         if not self.is_open():
             return None
@@ -2453,11 +2448,11 @@ class Api:
         except Exception as e:
             self.set_status(f"Key Listener error: {e}")
         # Store Screen Width And Height To Use Later
-        SCREEN_WIDTH = SCREEN_WIDTH
-        SCREEN_HEIGHT = SCREEN_HEIGHT
-        SCREEN_LEFT = SCREEN_LEFT
-        SCREEN_TOP = SCREEN_TOP
-        self.SCREEN_SCALE = ((SCREEN_WIDTH / 1920) + (SCREEN_HEIGHT / 1080)) / 2
+        self.SCREEN_WIDTH = SCREEN_WIDTH
+        self.SCREEN_HEIGHT = SCREEN_HEIGHT
+        self.SCREEN_LEFT = SCREEN_LEFT
+        self.SCREEN_TOP = SCREEN_TOP
+        self.SCREEN_SCALE = ((self.SCREEN_WIDTH / 1920) + (self.SCREEN_HEIGHT / 1080)) / 2
         # Macro State
         self.macro_running = False
         self.macro_thread = None
@@ -2477,7 +2472,7 @@ class Api:
         menu_offset = get_macos_menu_offset()
         self.bar_areas = {name: None for name in AREA_ORDER}
         self.current_rod_name = "Default"
-        self.session_start = 0.0
+        self.session_start = None
         self.catch_rate = 0.0
         # Message box synchronization (custom banner)
         self._message_box_event = None
@@ -2514,7 +2509,7 @@ class Api:
 
         defaults = {}
         try:
-            with open(os.path.join(UI_PATH, "index.html"), "r", encoding="utf-8") as file:
+            with open(UI_PATH / "index.html", "r", encoding="utf-8") as file:
                 html = file.read()
         except Exception:
             _PROMPT_DEFAULTS = {}
@@ -2523,7 +2518,7 @@ class Api:
         try:
             for attrs in re.findall(r"<input\b([^>]*)>", html, flags=re.IGNORECASE):
                 field_id = self._html_attr(attrs, "id")
-                if not field_id or field_id in ("config_list", "global_settings") or field_id.startswith("_"):
+                if not field_id or field_id == "config_list" or field_id.startswith("_"):
                     continue
                 input_type = (self._html_attr(attrs, "type") or "text").lower()
                 if input_type == "range" or field_id.endswith("_slider"):
@@ -2553,7 +2548,7 @@ class Api:
             )
             for attrs, body in select_pattern.findall(html):
                 field_id = self._html_attr(attrs, "id")
-                if not field_id or field_id in ("config_list", "global_settings") or field_id.startswith("_"):
+                if not field_id or field_id == "config_list" or field_id.startswith("_"):
                     continue
                 chosen = None
                 first = None
@@ -3775,7 +3770,7 @@ class Api:
             time.sleep(min(0.01, remaining))
     # Get Values
     def get_areas(self, area_key):
-        """Apply scale factor.  All area values (saved or default) are ratios 0-1.
+        """Apply scale factor.  All area values (saved or default) are ratios 0–1.
         Returning physical pixels here.  The previous default path returned
         Already pixel coordinates and then multiplied by screen_* again,
         Producing enormous sizes (fullscreen overlay after reset_areas)."""
@@ -3792,12 +3787,12 @@ class Api:
             left, top, right, bottom = self._get_default_areas(area_key)
             width  = right - left
             height = bottom - top
-        left2   = int(left * scale * SCREEN_WIDTH)
-        top2    = int(top * scale * SCREEN_HEIGHT)
-        right2  = int(right * scale * SCREEN_WIDTH)
-        bottom2 = int(bottom * scale * SCREEN_HEIGHT)
-        width2  = int(width * scale * SCREEN_WIDTH)
-        height2 = int(height * scale * SCREEN_HEIGHT)
+        left2   = int(left * scale * self.SCREEN_WIDTH)
+        top2    = int(top * scale * self.SCREEN_HEIGHT)
+        right2  = int(right * scale * self.SCREEN_WIDTH)
+        bottom2 = int(bottom * scale * self.SCREEN_HEIGHT)
+        width2  = int(width * scale * self.SCREEN_WIDTH)
+        height2 = int(height * scale * self.SCREEN_HEIGHT)
         return left2, top2, right2, bottom2, width2, height2
 
     def _get_default_areas(self, area):
@@ -3968,8 +3963,8 @@ class Api:
                 width = 0
                 height = 0
             if width <= 0 or height <= 0:
-                width = int(SCREEN_WIDTH * get_scale_factor())
-                height = int(SCREEN_HEIGHT * get_scale_factor())
+                width = int(self.SCREEN_WIDTH * get_scale_factor())
+                height = int(self.SCREEN_HEIGHT * get_scale_factor())
             config.setWidth_(width)
             config.setHeight_(height)
             # kCVPixelFormatType_32BGRA
@@ -4045,6 +4040,7 @@ class Api:
                     return
 
                 try:
+                    from Foundation import NSRunLoop
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )
@@ -4124,6 +4120,7 @@ class Api:
                 and not started.is_set()
                 and time.time() < start_deadline):
                 try:
+                    from Foundation import NSRunLoop
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )
@@ -4151,6 +4148,7 @@ class Api:
                 and self.capture_frame is None
                 and time.time() < first_frame_deadline):
                 try:
+                    from Foundation import NSRunLoop
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )
@@ -4182,6 +4180,10 @@ class Api:
                 return self.capture_loop_quartz()
 
             #  Idle loop — frames arrive on the SCK callback thread -
+            try:
+                from Foundation import NSRunLoop
+            except Exception:
+                NSRunLoop = None
             while self.macro_running:
                 if NSRunLoop is not None:
                     NSRunLoop.currentRunLoop().runUntilDate_(
@@ -4274,7 +4276,7 @@ class Api:
 
         return None, None
 
-    def pixel_search_all(self, frame, color_id, tolerance_id, scan_mode=0, optimize_mode=0):
+    def pixel_search_matrix(self, frame, color_id, tolerance_id, scan_mode=0, optimize_mode=0):
         searched = set()
         loop_count = 1
         if optimize_mode not in (0, 1, 2):
@@ -5008,7 +5010,7 @@ class Api:
         # Delays
         appraisal_delay = float(self.vars["appraisal_delay"])
         # Configure appraisal delay
-        if appraisal_mode == "default":
+        if appraisal_mode == "normal":
             # Normal Appraisal
             raw_normal_appraisal_ratio = self.vars["normal_appraisal_click"]
             normal_appraisal_ratio = raw_normal_appraisal_ratio.replace(" ", "").split(",")
@@ -5047,13 +5049,13 @@ class Api:
         attempts = 0.0
         # Main Loop
         time.sleep(0.1)
-        if appraisal_mode == "default":
+        if appraisal_mode == "normal":
             self._send_key("e", 0.05)
         try:
             while self.macro_running:
                 attempts = attempts + 1
                 # Click
-                if appraisal_mode == "default":
+                if appraisal_mode == "normal":
                     time.sleep(appraisal_delay)
                     self._click_at(appraisal_x, appraisal_y)
                 else:
@@ -5271,7 +5273,7 @@ class Api:
         try:
             while self.macro_running:
                 time.sleep(0.1)
-                if enchantment_mode == "default":
+                if enchantment_mode == "normal":
                     self._send_key("e")
                     time.sleep(enchantment_e_delay)
                     self._click_at(enchantment_click_position_x, enchantment_click_position_y)
@@ -5551,7 +5553,7 @@ class Api:
             casting_mode = self.vars["casting_mode"].lower()
             shake_mode = self.vars["shake_mode"].lower()
             logging_mode = self.vars["logging_mode"].lower()
-            special_rod = self.vars["special_rod"].lower()
+            fishing_profile = self.vars["fishing_profile"].lower()
             sovereign_recharge = self.vars["sovereign_recharge"]
             click_after_minigame = self.vars["click_after_minigame"]
             target_time = self.vars["target_time"].lower()
@@ -5751,9 +5753,9 @@ class Api:
                                 current_time = "night"
                         # Show confidence and current time in status overlay
                         time_display = current_time if current_time else "Unknown"
-                        confidence_display = f"Sun {sun_confidence:.2f} / Moon {moon_confidence:.2f}"
+                        conf_display = f"Sun {sun_confidence:.2f} / Moon {moon_confidence:.2f}"
                         self.status_overlay.set_line(1, "Current Time", time_display)
-                        self.status_overlay.set_line(2, "Confidence", confidence_display)
+                        self.status_overlay.set_line(2, "Confidence", conf_display)
                         if not target_time == current_time:
                             self._send_key(sundial_totem_slot)
                             self._click_at(shake_x, shake_y)
@@ -5780,7 +5782,7 @@ class Api:
                 if sovereign_recharge == True:
                     self.status_overlay.set_main_status("Sovereign Recharge")
                     sovereign_img = self.capture_frame[sovereign_top:sovereign_bottom, sovereign_left:sovereign_right]
-                    sovereign_right2, _ = self.pixel_search_all(sovereign_img, "sovereign_recharge_color", "sovereign_recharge_tolerance")
+                    sovereign_right2, _ = self.pixel_search_matrix(sovereign_img, "sovereign_recharge_color", "sovereign_recharge_tolerance")
                     if sovereign_right2 is not None:
                         distance = round(abs(sovereign_right2 - sovereign_left) / sovereign_width, 2)
                         while distance < maximum_percentage:
@@ -5821,14 +5823,14 @@ class Api:
 
                     if detection_method == "friend_area":
                         friend_img = self.capture_frame[friend_top_s:friend_bottom_s, friend_left_s:friend_right_s]
-                        friend_x, friend_y = self.pixel_search_all(friend_img, "friends_color", "friends_tolerance")
+                        friend_x, friend_y = self.pixel_search_matrix(friend_img, "friends_color", "friends_tolerance")
                         if friend_x is None or friend_y is None:
                             cv2.imwrite("debug_full.png", self.capture_frame)
                             break
 
                     else:
                         fish_img = self.capture_frame[fish_top:fish_bottom, fish_left:fish_right]
-                        fish_x, fish_y = self.pixel_search_all(fish_img, "fish_color", "fish_tolerance")
+                        fish_x, fish_y = self.pixel_search_matrix(fish_img, "fish_color", "fish_tolerance")
                         if fish_x is not None or fish_y is not None:
                             break
 
@@ -5847,14 +5849,14 @@ class Api:
                 time.sleep(animation_delay)
                 if self.macro_running == True:
                     self.set_status("Playing Bar Minigame")
-                    self.status_overlay.set_main_status(f"Playing Bar Minigame ({special_rod})")
-                    if special_rod == "dreambreaker":
+                    self.status_overlay.set_main_status(f"Playing Bar Minigame ({fishing_profile})")
+                    if fishing_profile == "reverse":
                         self._enter_minigame_dreambreaker()
-                    elif special_rod == "dual":
+                    elif fishing_profile == "dual":
                         self._enter_minigame_bellona()
-                    elif special_rod == "lanes":
+                    elif fishing_profile == "lanes":
                         self._enter_minigame_tranquility()
-                    elif special_rod == "lullaby":
+                    elif fishing_profile == "metronome":
                         self.enter_minigame_lullaby()
                     else:
                         self._enter_minigame()
@@ -6096,8 +6098,8 @@ class Api:
                 green_area_left = max(0, green_abs_left - green_padding)
                 green_area_right = min(shake_img.shape[1], green_abs_right + green_padding)
                 green_area = shake_img[green_area_top:green_area_bottom, green_area_left:green_area_right]
-                g_left, g_top = self.pixel_search_all(green_area, "green_cast_color", "green_cast_tolerance")
-                g_right, g_bottom = self.pixel_search_all(green_area, "green_cast_color", "green_cast_tolerance", 1)
+                g_left, g_top = self.pixel_search_matrix(green_area, "green_cast_color", "green_cast_tolerance")
+                g_right, g_bottom = self.pixel_search_matrix(green_area, "green_cast_color", "green_cast_tolerance", 1)
                 if None not in (g_left, g_top, g_right, g_bottom):
                     # Convert From Green_Area Coordinates To Shake_Img Coordinates
                     green_abs_left = g_left + green_area_left
@@ -6118,8 +6120,8 @@ class Api:
 
             if not is_green_tracking:
                 # Full Scan For Green
-                g_left, g_top = self.pixel_search_all(shake_img, "green_cast_color", "green_cast_tolerance")
-                g_right, g_bottom = self.pixel_search_all(shake_img, "green_cast_color", "green_cast_tolerance", 1)
+                g_left, g_top = self.pixel_search_matrix(shake_img, "green_cast_color", "green_cast_tolerance")
+                g_right, g_bottom = self.pixel_search_matrix(shake_img, "green_cast_color", "green_cast_tolerance", 1)
                 if None not in (g_left, g_top, g_right, g_bottom):
                     green_abs_left = g_left
                     green_abs_top = g_top
@@ -6421,7 +6423,7 @@ class Api:
             self.capture_frame = self.camera.get_latest_frame()
         shake_img = self.capture_frame[shake_top:shake_bottom, shake_left:shake_right]
         if shake_mode == "pixel":
-            shake_x, shake_y = self.pixel_search_all(shake_img, "shake_color", "shake_tolerance")
+            shake_x, shake_y = self.pixel_search_matrix(shake_img, "shake_color", "shake_tolerance")
         else:
             shake_x, shake_y = self._find_circles(shake_img)
         try:
@@ -6479,7 +6481,7 @@ class Api:
             else:
                 friend_img = self.capture_frame[friend_top:friend_bottom, friend_left:friend_right]
                 detection_img = self.capture_frame[shake_top:shake_bottom, shake_left:shake_right]
-            friend_x, friend_y = self.pixel_search_all(friend_img, "friends_color", "friends_tolerance")
+            friend_x, friend_y = self.pixel_search_matrix(friend_img, "friends_color", "friends_tolerance")
             self.fish_overlay.clear()
             if restart_method == "friends":
                 if friend_x is not None:
@@ -6559,7 +6561,7 @@ class Api:
                     ("arrow_color", "arrow_tolerance"),
                     ("fish_color", "fish_tolerance"),
                 ):
-                    pixel_x, pixel_y = self.pixel_search_all(
+                    pixel_x, pixel_y = self.pixel_search_matrix(
                         detection_block,
                         color_id,
                         tol_id
@@ -6660,13 +6662,13 @@ class Api:
                 fish_img = self.capture_frame[fish_top:fish_bottom, fish_left:fish_right]
                 friend_img = self.capture_frame[friend_top:friend_bottom, friend_left:friend_right]
             self.fish_overlay.clear()
-            fish_x, fish_y = self.pixel_search_all(fish_img, "fish_color", "fish_tolerance")
-            left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0)
-            right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1)
+            fish_x, fish_y = self.pixel_search_matrix(fish_img, "fish_color", "fish_tolerance")
+            left_x, left_y = self.pixel_search_matrix(fish_img, "bar_color", "bar_tolerance", 0)
+            right_x, right_y = self.pixel_search_matrix(fish_img, "bar_color", "bar_tolerance", 1)
             if left_x is None or right_x is None:
                 detection_source = 1
                 # Bars Not Found  Scan For Arrows
-                arrow_x, arrow_y = self.pixel_search_all(fish_img, "arrow_color", "arrow_tolerance")
+                arrow_x, arrow_y = self.pixel_search_matrix(fish_img, "arrow_color", "arrow_tolerance")
                 # Reconstruct Missing Bar Edge From Previous Geometry Instead Of Mouse State
                 if arrow_x is not None:
                     # Treat 0 As Unknown To Match The Previous None Semantics
@@ -6714,7 +6716,7 @@ class Api:
                 bar_center = 0
             # Friend And Fish Restart
             if restart_method == "friend_area":
-                friend_x, friend_y = self.pixel_search_all(friend_img, "friends_color", "friends_tolerance")
+                friend_x, friend_y = self.pixel_search_matrix(friend_img, "friends_color", "friends_tolerance")
                 if friend_x is not None and friend_y is not None:
                     self.interruptible_sleep(restart_delay)
                     return
@@ -6733,7 +6735,7 @@ class Api:
                 mouse_controller.position = (int(fish_x / scale), int(fish_y / scale))
             # Draw
             if left_x is not None:
-                self.fish_overlay.draw(x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color="green")
+                self.fish_overlay.draw_box(x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color="green")
             # Controller Output
             self.status_overlay.set_line(1, f"Detection Source: ", detection_source)
             self.status_overlay.set_line(2, f"Last Source: ", last_detection_source)
@@ -6794,7 +6796,7 @@ class Api:
             )
         # Minigame Settings
         scale = get_scale_factor()
-        equipment_bag_slot = str(self.vars["equipment_bag_slot"])
+        bag_slot = str(self.vars["bag_slot"])
         bag_spam = self.vars["bag_spam"]
         lock_cursor = self.vars["lock_cursor"]
         restart_method = self.vars["restart_method"]
@@ -6835,8 +6837,8 @@ class Api:
                 fish_img2 = self.capture_frame[fish_top:fish_bottom, fish_left2:fish_right2]
                 friend_img = self.capture_frame[friend_top:friend_bottom, friend_left:friend_right]
             # Fish Detection
-            fish_x1, fish_y1 = self.pixel_search_all(fish_img, "fish_color", "fish_tolerance")
-            fish_x2, fish_y2 = self.pixel_search_all(fish_img2, "fish_color", "fish_tolerance")
+            fish_x1, fish_y1 = self.pixel_search_matrix(fish_img, "fish_color", "fish_tolerance")
+            fish_x2, fish_y2 = self.pixel_search_matrix(fish_img2, "fish_color", "fish_tolerance")
             fish_detected = True
             fish_detected2 = True
             if fish_x1 is None:
@@ -6844,10 +6846,10 @@ class Api:
             if fish_x2 is None:
                 fish_detected2 = False
             # Left And Right Bar Detection
-            left_x1, left_y1 = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0)
-            right_x1, right_y1 = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1)
-            left_x2, left_y2 = self.pixel_search_all(fish_img2, "bar_color", "bar_tolerance", 0)
-            right_x2, right_y2 = self.pixel_search_all(fish_img2, "bar_color", "bar_tolerance", 1)
+            left_x1, left_y1 = self.pixel_search_matrix(fish_img, "bar_color", "bar_tolerance", 0)
+            right_x1, right_y1 = self.pixel_search_matrix(fish_img, "bar_color", "bar_tolerance", 1)
+            left_x2, left_y2 = self.pixel_search_matrix(fish_img2, "bar_color", "bar_tolerance", 0)
+            right_x2, right_y2 = self.pixel_search_matrix(fish_img2, "bar_color", "bar_tolerance", 1)
             bar_detected = True
             bar_detected2 = True
             if left_x1 is not None or right_x1 is not None:
@@ -6856,7 +6858,7 @@ class Api:
                 bar_center1 = left_x1 + int(bar_size1 / 2)
             else:
                 # Try Arrow For Left Bar
-                arrow_x1, arrow_y1 = self.pixel_search_all(fish_img, "arrow_color", "arrow_tolerance")
+                arrow_x1, arrow_y1 = self.pixel_search_matrix(fish_img, "arrow_color", "arrow_tolerance")
                 if arrow_x1 is not None:
                     arrow1_on_left_side = arrow_x1 < last_bar_center1
                     if arrow1_on_left_side:
@@ -6872,7 +6874,7 @@ class Api:
                 bar_center2 = left_x1 + int(bar_size2 / 2)
             else:
                 # Try Arrow For Right Bar
-                arrow_x2, arrow_y2 = self.pixel_search_all(fish_img2, "arrow_color", "arrow_tolerance")
+                arrow_x2, arrow_y2 = self.pixel_search_matrix(fish_img2, "arrow_color", "arrow_tolerance")
                 if arrow_x2 is not None:
                     arrow2_on_left_side = arrow_x2 < last_bar_center2
                     if arrow2_on_left_side:
@@ -6884,7 +6886,7 @@ class Api:
                     bar_detected2 = False
             # Friend And Fish Restart
             if restart_method == "friend_area":
-                friend_x, friend_y = self.pixel_search_all(friend_img, "friends_color", "friends_tolerance")
+                friend_x, friend_y = self.pixel_search_matrix(friend_img, "friends_color", "friends_tolerance")
                 if friend_x is not None and friend_y is not None:
                     self.interruptible_sleep(restart_delay)
                     return
@@ -6910,7 +6912,7 @@ class Api:
             if bag_spam_cycle == 5:
                 bag_spam_cycle = 0
                 if bag_spam == True:
-                    self._send_key(equipment_bag_slot)
+                    self._send_key(bag_slot)
                 if lock_cursor == True:
                     mouse_controller.position = (int(shake_x / scale), int(shake_y / scale))
             # Restore From Cache
@@ -6937,34 +6939,34 @@ class Api:
             left_boundary2 = fish_left2 + boundary2
             right_boundary2 = fish_right2 - boundary2
             if fish_overlay == True:
-                self.fish_overlay.draw(
+                self.fish_overlay.draw_box(
                     x1=left_x1, y1=fish_height*0.15, x2=right_x1, y2=fish_height*0.85,
                 )
                 if left_boundary1 is not None:
-                    self.fish_overlay.draw(
+                    self.fish_overlay.draw_box(
                         x1=left_boundary1, y1=fish_height*0.15, x2=left_boundary1 + 15, y2=fish_height*0.85,
                     )
                 if right_boundary1 is not None:
-                    self.fish_overlay.draw(
+                    self.fish_overlay.draw_box(
                         x1=right_boundary1 - 15, y1=fish_height*0.15, x2=right_boundary1, y2=fish_height*0.85,
                     )
                 if fish_x1 is not None:
-                    self.fish_overlay.draw(
+                    self.fish_overlay.draw_box(
                         x1=fish_x1, y1=fish_height*0.15, x2=fish_x1 + 15, y2=fish_height*0.85,
                     )
-                self.fish_overlay.draw(
+                self.fish_overlay.draw_box(
                     x1=left_x2, y1=fish_height*0.15, x2=right_x2, y2=fish_height*0.85,
                 )
                 if left_boundary2 is not None:
-                    self.fish_overlay.draw(
+                    self.fish_overlay.draw_box(
                         x1=left_boundary2, y1=fish_height*0.15, x2=left_boundary2 + 15, y2=fish_height*0.85,
                     )
                 if right_boundary2 is not None:
-                    self.fish_overlay.draw(
+                    self.fish_overlay.draw_box(
                         x1=right_boundary2 - 15, y1=fish_height*0.15, x2=right_boundary2, y2=fish_height*0.85,
                     )
                 if fish_x2 is not None:
-                    self.fish_overlay.draw(
+                    self.fish_overlay.draw_box(
                         x1=fish_x2, y1=fish_height*0.15, x2=fish_x2 + 15, y2=fish_height*0.85,
                     )
             current_time = time.perf_counter()
@@ -7303,11 +7305,11 @@ class Api:
             friends_tolerance = 5
         # Minigame Settings
         scale = get_scale_factor()
-        equipment_bag_slot = str(self.vars["equipment_bag_slot"])
+        bag_slot = str(self.vars["equipment_bag_slot"])
         bag_spam = self.vars["bag_spam"]
         lock_cursor = self.vars["lock_cursor"]
         fishing_mode = self.vars["fishing_mode"].lower()
-        special_rod = self.vars["special_rod"].lower()
+        fishing_profile = self.vars["fishing_profile"].lower()
         restart_method = self.vars["restart_method"]
         bar_ratio_from_side = float(self.vars["bar_ratio_from_side"])
         restart_delay = float(self.vars["restart_delay"])
@@ -7395,29 +7397,29 @@ class Api:
             fish_x = None
             fish_x2 = None
             # Fish Detection
-            fish_x, fish_y = self.pixel_search_all(fish_img, "fish_color", "fish_tolerance")
+            fish_x, fish_y = self.pixel_search_matrix(fish_img, "fish_color", "fish_tolerance")
             if fish_x is not None:
                 fish_detected = True
             else:
                 fish_detected = False
             # Bar Detection (Color Or Line)
             if fishing_mode == "color":
-                left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 1)
+                left_x, left_y = self.pixel_search_matrix(fish_img, "bar_color", "bar_tolerance", 0, 1)
                 # Only scan the bar size once every 10 times the scan delay
                 right_bar_cycle += time_delta
                 if right_bar_cycle > (self.scan_delay * 10):
                     right_bar_cycle = 0
                 if right_bar_cycle == 0:
-                    right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 2)
+                    right_x, right_y = self.pixel_search_matrix(fish_img, "bar_color", "bar_tolerance", 1, 2)
                 else:
                     try:
                         right_x = left_x + last_bar_size
                     except:
                         right_x = last_right_x
                 if left_x == None:
-                    left_x, left_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 0, 2)
+                    left_x, left_y = self.pixel_search_matrix(fish_img, "bar_color", "bar_tolerance", 0, 2)
                 if right_x == None:
-                    right_x, right_y = self.pixel_search_all(fish_img, "bar_color", "bar_tolerance", 1, 1)
+                    right_x, right_y = self.pixel_search_matrix(fish_img, "bar_color", "bar_tolerance", 1, 1)
                 # print(f"Raw coordinates: {left_x}, {right_x}, {fish_x}")
                 # Check If We Should Scan For Arrows
                 if left_x is not None and right_x is not None:
@@ -7442,7 +7444,7 @@ class Api:
                     # Try Arrow
                     bar_detected = False
                     # Bars Not Found - Scan For Arrows
-                    arrow_x, arrow_y = self.pixel_search_all(fish_img, "arrow_color", "arrow_tolerance")
+                    arrow_x, arrow_y = self.pixel_search_matrix(fish_img, "arrow_color", "arrow_tolerance")
                     # Reconstruct Missing Bar Edge From Previous Geometry Instead Of Mouse State
                     if arrow_x is not None:
                         # Treat 0 As Unknown To Match The Previous None Semantics
@@ -7670,7 +7672,7 @@ class Api:
                     fish_detected = True
             # Friend And Fish Restart
             if restart_method == "friend_area":
-                friend_x, friend_y = self.pixel_search_all(friend_img, "friends_color", "friends_tolerance")
+                friend_x, friend_y = self.pixel_search_matrix(friend_img, "friends_color", "friends_tolerance")
                 if friend_x is not None and friend_y is not None:
                     # Catch fails if fish stays off the bar and minigame ended
                     if left_x is not None and right_x is not None and fish_x is not None:
@@ -7701,7 +7703,7 @@ class Api:
             if bag_spam_cycle == 5:
                 bag_spam_cycle = 0
                 if bag_spam == True:
-                    self._send_key(equipment_bag_slot, float(self.scan_delay / 3))
+                    self._send_key(bag_slot, float(self.scan_delay / 3))
                 if lock_cursor == True:
                     mouse_controller.position = (int(shake_x / scale), int(shake_y / scale))
             # Restore From Cache
@@ -7724,7 +7726,7 @@ class Api:
                 self.status_overlay.set_line(2, "", "")
             # Shapes Detection (Noiseform warn flash + bar-zone target)
             # Optimization 1: Scan only 1 second if bar was not seen
-            if special_rod == "noiseform":
+            if fishing_profile == "shapes":
                 noiseform_current_timer = time.perf_counter()
                 if noiseform_current_timer - noiseform_start_timer >= noiseform_timer:
                     noiseform_color, noiseform_position = self.detect_noiseform_color(noiseform_img)
@@ -7749,8 +7751,8 @@ class Api:
                 else:
                     noiseform_timer = 0.5
             # Note Detection
-            if special_rod == "pinion":
-                note_x, note_y = self.pixel_search_all(shake_img, "pinion_notes_color", "pinion_notes_tolerance")
+            if fishing_profile == "notes":
+                note_x, note_y = self.pixel_search_matrix(shake_img, "pinion_notes_color", "pinion_notes_tolerance")
                 if note_x is not None and note_y is not None:
                     note_y_ratio = round(float(note_y / note_height), 2)
                     if note_y_ratio > pinion_note_ratio:
@@ -7766,11 +7768,11 @@ class Api:
             # Shapes uses the same target-override rule as notes:
             # when the special position is valid this hold, fish_x follows it
             # and last_fish_x stays on the real fish (updated later).
-            if special_rod == "noiseform":
+            if fishing_profile == "shapes":
                 if zone_x is not None:
                     fish_x = zone_x
                     fish_detected = True
-            if special_rod == "pinion":
+            if fishing_profile == "notes":
                 # Catch Fails If The Note Ratio Becomes 1 And The Bar Can'T Catch It; Stays Success Only If Note Ratio Is Less Than 0.9
                 if note_y_ratio > 0.9:
                     self.catch_success = 1
@@ -7785,7 +7787,7 @@ class Api:
                 left_boundary = boundary
                 right_boundary = fish_right - boundary - fish_left
             else:
-                left_boundary = 0
+                left_boundary = None
                 right_boundary = fish_width
             # print("Boundary: ", left_boundary, right_boundary, " Fish: ", fish_x)
             # print("Last Cache: ", bar_center - last_bar_center)
@@ -7804,34 +7806,34 @@ class Api:
             # Fish Overlay
             if fish_overlay == True:
                 if fishing_mode == "color":
-                    self.fish_overlay.draw(
+                    self.fish_overlay.draw_box(
                         x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color="green",
                         show_bar_center=True
                     )
                     if left_boundary is not None:
-                        self.fish_overlay.draw(
+                        self.fish_overlay.draw_box(
                             x1=left_boundary, y1=overlay_height*0.15, x2=left_boundary + 15, y2=overlay_height*0.85, color="lightblue"
                         )
                     if right_boundary is not None:
-                        self.fish_overlay.draw(
+                        self.fish_overlay.draw_box(
                             x1=right_boundary - 15, y1=overlay_height*0.15, x2=right_boundary, y2=overlay_height*0.85, color="lightblue"
                         )
                     if fish_x is not None:
-                        self.fish_overlay.draw(
+                        self.fish_overlay.draw_box(
                             x1=fish_x, y1=overlay_height*0.15, x2=fish_x + 10, y2=overlay_height*0.85, color="red"
                         )
                 else:
                     if bar_center > 0 and bar_size > 0 and fish_x > 0:
-                        self.fish_overlay.draw(
+                        self.fish_overlay.draw_box(
                             x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color="green",
                             show_bar_center=True
                         )
-                        self.fish_overlay.draw(
+                        self.fish_overlay.draw_box(
                             x1=fish_x, y1=overlay_height*0.15, x2=fish_x + 10, y2=overlay_height*0.85, color="red",
                         )
                     else:
                         for pos in range(len(line_coords)):
-                            self.fish_overlay.draw(x1=line_coords[pos], y1=overlay_height*0.15, x2=line_coords[pos], y2=overlay_height*0.85, color="green")
+                            self.fish_overlay.draw_box(x1=line_coords[pos], y1=overlay_height*0.15, x2=line_coords[pos], y2=overlay_height*0.85, color="green")
             # Time Delta Is Measured Between Captured Frames.
             time_delta = current_time - last_time
             if time_delta < 0.001:
@@ -7847,7 +7849,7 @@ class Api:
             elif (fish_x > right_boundary):
                 control_signal = 30
             else:
-                if controller_mode == "default":
+                if controller_mode == "normal":
                     # Normal: Traditional Pd Controller
                     if is_initial_run == True:
                         control_signal = 0
@@ -7858,7 +7860,7 @@ class Api:
                         d_term = ((error - last_error) / time_delta) * kd
                         control_signal = p_term + d_term
                         # Tracking Override: If notes are detected use simple tracking
-                        if special_rod == "pinion" and not left_x <= fish_x <= right_x:
+                        if fishing_profile == "notes" and not left_x <= fish_x <= right_x:
                             control_signal = error
                         last_error = error
                 elif controller_mode == "steady":
@@ -7881,7 +7883,7 @@ class Api:
                             steady_kd_multiplier = 0.2
                         # Tracking Override: If notes are detected the KD multiplier 
                         # is calculated based on error
-                        if special_rod == "pinion":
+                        if fishing_profile == "notes":
                             pinion_error = min(300, abs(error))
                             pinion_error_ratio = abs(pinion_error - 300) / 60
                             if pinion_error_ratio < 0.5:
