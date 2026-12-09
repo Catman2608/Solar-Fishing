@@ -44,20 +44,31 @@
             <path d="M3 7h6l2 2h10v10H3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
         </symbol>
 
-        <symbol id="i-import" viewBox="0 0 24 24">
-            <!-- Document with down arrow -->
-            <path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-            <path d="M14 3v4h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-            <path d="M12 8v7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M9 12.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- Import Icon: Open box with downward arrow -->
+        <symbol id="i-import" viewBox="0 0 12 12">
+            <g fill="none" stroke="currentColor" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round">
+                <!-- Arrow -->
+                <path d="M6 0.5v5.5" />
+                <path d="M3.5 3.5 L6 6 L8.5 3.5" />
+                <!-- Box -->
+                <path d="M1 7 L2.5 3.5 H4.5" />
+                <path d="M11 7 L9.5 3.5 H7.5" />
+                <path d="M1 7 H2.5 L3.2 8.2 H8.8 L9.5 7 H11" />
+                <path d="M11 7 V11 H1 V7" />
+            </g>
         </symbol>
 
-        <symbol id="i-export" viewBox="0 0 24 24">
-            <!-- Document with up arrow -->
-            <path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-            <path d="M14 3v4h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-            <path d="M12 16V9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M9 11.5l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- Export Icon: Floppy Disk -->
+        <symbol id="i-export" viewBox="0 0 12 12">
+            <g fill="none" stroke="currentColor" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round">
+                <!-- Outer disk shape with cut corner -->
+                <path d="M1 1 H8.5 L11 3.5 V11 H1 Z" />
+                <!-- Top Shutter -->
+                <path d="M3 1 V4 H8 V1" />
+                <path d="M6 1 V3 H8" />
+                <!-- Bottom Label -->
+                <path d="M2.5 6.5 H9.5 V11 H2.5 Z" />
+            </g>
         </symbol>
 
         <symbol id="i-refresh" viewBox="0 0 24 24">
@@ -384,7 +395,7 @@
                                 <p>White Cast</p>
                                 <input id="white_cast_color" class="color-stripe" type="text" placeholder="#d4d3ca" spellcheck="false">
                                 <p>Tolerance</p>
-                                <input id="white_cast_tolerance" class="tolerance-input" type="text" placeholder="20">
+                                <input id="white_cast_tolerance" class="tolerance-input" type="text" placeholder="16">
                                 <button class="color-icon-btn" type="button" onclick="pickColor('white_cast_color')" title="Pick color" aria-label="Pick color">
                                     <svg class="icon" aria-hidden="true"><use href="#i-picker"></use></svg>
                                 </button>
@@ -415,7 +426,7 @@
                         </div>
                         <div class="slider-row">
                             <label for="delay_before_casting">Delay</label>
-                            <input class="range-input" id="delay_before_casting_slider" type="range" min="0" max="1" step="0.1" value="0.2" data-target="delay_before_casting">
+                            <input class="range-input" id="delay_before_casting_slider" type="range" min="0" max="1" step="0.1" value="0.5" data-target="delay_before_casting">
                             <input class="slider-value" id="delay_before_casting" type="text" inputmode="decimal" value="0.2" data-slider="delay_before_casting_slider">
                         </div>
                         <div class="arrow">&darr;</div>
@@ -427,7 +438,7 @@
                         <div class="arrow">&darr;</div>
                         <div class="slider-row">
                             <label for="delay_after_casting">Delay</label>
-                            <input class="range-input" id="delay_after_casting_slider" type="range" min="0" max="1" step="0.1" value="0.5" data-target="delay_after_casting">
+                            <input class="range-input" id="delay_after_casting_slider" type="range" min="0" max="1" step="0.1" value="1" data-target="delay_after_casting">
                             <input class="slider-value" id="delay_after_casting" type="text" inputmode="decimal" value="0.5" data-slider="delay_after_casting_slider">
                         </div>
                     </div>
@@ -435,18 +446,10 @@
                 <section class="panel open" id="perfect-cast-card">
                     <div class="panel-header">
                         <h2>Perfect Cast Settings</h2>
-                        <p class="description">Configure Perfect Cast behavior, including timing, detection, and release settings.</p>
+                        <p class="description">Adjust the timing and behavior of perfect cast.</p>
                         <button class="panel-toggle" type="button" aria-label="Toggle section"></button>
                     </div>
                     <div class="panel-body">
-                        <div class="dropdown">
-                            <label for="perfect_cast_method">Perfect Cast Method:</label>
-                            <select name="perfect_cast_method" id="perfect_cast_method">
-                            <option value="velocity">Velocity-based</option>
-                            <option value="simple">Simple</option>
-                            <option value="prediction">Prediction</option>
-                            </select>
-                        </div>
                         <div class="text">
                             <label>Fall Scan Timeout</label>
                             <input id=fall_scan_timeout type="text" placeholder="5">
@@ -462,62 +465,6 @@
                         <div class="text">
                             <label>Perfect Cast Threshold (Simple)</label>
                             <input id=perfect_threshold type="text" placeholder="95.5">
-                        </div>
-                        <!-- Perfect Cast Sliders -->
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_700">Under 700px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_700_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_700">
-                            <input class="slider-value" id="perfect_cast_timing_700" type="text" inputmode="decimal" value="0" placeholder="0" data-slider="perfect_cast_timing_700_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_800">700-800 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_800_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_800">
-                            <input class="slider-value" id="perfect_cast_timing_800" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_800_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_900">800-900 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_900_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_900">
-                            <input class="slider-value" id="perfect_cast_timing_900" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_900_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_1000">900-1000 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_1000_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_1000">
-                            <input class="slider-value" id="perfect_cast_timing_1000" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_1000_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_1100">1000-1100 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_1100_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_1100">
-                            <input class="slider-value" id="perfect_cast_timing_1100" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_1100_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_1200">1100-1200 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_1200_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_1200">
-                            <input class="slider-value" id="perfect_cast_timing_1200" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_1200_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_1300">1200-1300 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_1300_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_1300">
-                            <input class="slider-value" id="perfect_cast_timing_1300" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_1300_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_1400">1300-1400 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_1400_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_1400">
-                            <input class="slider-value" id="perfect_cast_timing_1400" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_1400_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_1500">1400-1500 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_1500_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_1500">
-                            <input class="slider-value" id="perfect_cast_timing_1500" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_1500_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_1600">1500-1600 px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_1600_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_1600">
-                            <input class="slider-value" id="perfect_cast_timing_1600" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_1600_slider">
-                        </div>
-                        <div class="slider-row">
-                            <label for="perfect_cast_timing_1600_plus">1600+ px/s</label>
-                            <input class="range-input" id="perfect_cast_timing_1600_plus_slider" type="range" min="-200" max="200" step="1" value="0" data-target="perfect_cast_timing_1600_plus">
-                            <input class="slider-value" id="perfect_cast_timing_1600_plus" type="text" inputmode="decimal" value="0" data-slider="perfect_cast_timing_1600_plus_slider">
                         </div>
                     </div>
                 </section>
@@ -647,23 +594,23 @@
                         <button class="panel-toggle" type="button" aria-label="Toggle section"></button>
                     </div>
                     <div class="panel-body">
-                        <input type="text" id="left_color_count" style="display: none;" value="1">
+                        <input type="text" id="bar_color_count" style="display: none;" value="1">
                         <div id="bar-colors-container">
                             <div class="color-option" data-index="1">
                                 <p>Bar</p>
-                                <input id="left_color" class="color-stripe" type="text" placeholder="#F1F1F1" spellcheck="false">
+                                <input id="bar_color" class="color-stripe" type="text" placeholder="#F1F1F1" spellcheck="false">
                                 <p>Tolerance</p>
                                 <input id="bar_tolerance" class="tolerance-input" type="text" placeholder="8">
-                                <button class="color-icon-btn" type="button" onclick="pickColor('left_color')" title="Pick color" aria-label="Pick color">
+                                <button class="color-icon-btn" type="button" onclick="pickColor('bar_color')" title="Pick color" aria-label="Pick color">
                                     <svg class="icon" aria-hidden="true"><use href="#i-picker"></use></svg>
                                 </button>
-                                <button class="color-icon-btn" type="button" onclick="resetColor('left_color')" title="Reset color" aria-label="Reset color">
+                                <button class="color-icon-btn" type="button" onclick="resetColor('bar_color')" title="Reset color" aria-label="Reset color">
                                     <svg class="icon" aria-hidden="true"><use href="#i-reset"></use></svg>
                                 </button>
-                                <button class="color-icon-btn add-color-btn" type="button" onclick="addColor('left_color')" title="Add color" aria-label="Add color">
+                                <button class="color-icon-btn add-color-btn" type="button" onclick="addColor('bar_color')" title="Add color" aria-label="Add color">
                                     <svg class="icon" aria-hidden="true"><use href="#i-add"></use></svg>
                                 </button>
-                                <button class="color-icon-btn" type="button" onclick="removeColor('left_color')" title="Remove color" aria-label="Remove color">
+                                <button class="color-icon-btn" type="button" onclick="removeColor('bar_color')" title="Remove color" aria-label="Remove color">
                                     <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
                                 </button>
                             </div>
@@ -1040,7 +987,7 @@
                             </label>
                         </div>
                         <div class="text">
-                            <label>Hunt Fishes (Split by )</label>
+                            <label>Hunt Fishes (Split by)</label>
                             <input id="hunt_fishes" type="text" placeholder="Megalodon, Kraken">
                         </div>
                         <div class="text">
@@ -1154,7 +1101,7 @@
                             </label>
                         </div>
                         <div class="text">
-                            <label>Click Position (Screen Ratio seperated by )</label>
+                            <label>Click Position (Screen Ratio seperated by)</label>
                             <input id="minigame_click_position" type="text" placeholder="0.5, 0.5">
                         </div>
                         <div class="text">
@@ -1222,21 +1169,21 @@
                             </select>
                         </div>
                         <div class="text point-select-row">
-                            <label>Normal Click X/Y (Screen Ratio seperated by )</label>
+                            <label>Normal Click X/Y (Screen Ratio seperated by)</label>
                             <button onclick="selectRatio(normal_appraisal_click)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
                                 <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
                             </button>
                             <input id="normal_appraisal_click" type="text" placeholder="0.5, 0.5">
                         </div>
                         <div class="text point-select-row">
-                            <label>Gamepass Click X/Y 1 (Screen Ratio seperated by )</label>
+                            <label>Gamepass Click X/Y 1 (Screen Ratio seperated by)</label>
                             <button onclick="selectRatio(gamepass_appraisal_click)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
                                 <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
                             </button>
                             <input id="gamepass_appraisal_click" type="text" placeholder="0.5, 0.5">
                         </div>
                         <div class="text point-select-row">
-                            <label>Gamepass Click X/Y 2 (Screen Ratio seperated by )</label>
+                            <label>Gamepass Click X/Y 2 (Screen Ratio seperated by)</label>
                             <button onclick="selectRatio(gamepass_appraisal_click_2)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
                                 <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
                             </button>
@@ -1249,7 +1196,7 @@
                         </div>
                         <div class="arrow">&darr;</div>
                         <div class="text">
-                            <label>Mutations (Split by )</label>
+                            <label>Mutations (Split by)</label>
                             <input id="appraisal_mutations" type="text" placeholder="Hexed, Abyssal">
                         </div>
                     </div>
@@ -1266,14 +1213,14 @@
                             <input id="minimum_multiplier" type="text" placeholder="0.5">
                         </div>
                         <div class="text point-select-row">
-                            <label>Text X/Y (Screen Ratio seperated by )</label>
+                            <label>Text X/Y (Screen Ratio seperated by)</label>
                             <button onclick="selectRatio(treasure_appraisal_text)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
                                 <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
                             </button>
                             <input id="treasure_appraisal_text" type="text" placeholder="0.5, 0.5">
                         </div>
                         <div class="text point-select-row">
-                            <label>Reappraise X/Y (Screen Ratio seperated by )</label>
+                            <label>Reappraise X/Y (Screen Ratio seperated by)</label>
                             <button onclick="selectRatio(treasure_appraisal_click)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
                                 <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
                             </button>
@@ -1326,7 +1273,7 @@
                         </div>
                         <div class="arrow">&darr;</div>
                         <div class="text">
-                            <label>Enchantments (Split by )</label>
+                            <label>Enchantments (Split by)</label>
                             <input id="enchant_enchants" type="text" placeholder="Steady, Momentum">
                         </div>
                         <div class="text">

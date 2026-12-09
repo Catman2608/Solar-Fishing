@@ -1,17 +1,17 @@
 {
-    "last_config": "Default",
+    "last_config": "Random Rod",
     "bar_areas": {
         "shake": {
-            "x": 0.1041,
-            "y": 0.0935,
+            "x": 0.10409999999999998,
+            "y": 0.12514556962025314,
             "width": 0.7911791666666664,
-            "height": 0.6638552907530981
+            "height": 0.6322097211328449
         },
         "fish": {
-            "x": 0.2928160052910054,
-            "y": 0.8375290515781556,
-            "width": 0.41338882275132277,
-            "height": 0.040630814961405894
+            "x": 0.29854517195767205,
+            "y": 0.8394356292711963,
+            "width": 0.40349298941798944,
+            "height": 0.0387242372683649
         },
         "fish_1_bellona": {
             "x": 0.0817,
@@ -27,7 +27,7 @@
         },
         "fish_tranquility": null,
         "friend": {
-            "x": 0.0045999999999999375,
+            "x": 0.004599999999999795,
             "y": 0.9030999999999999,
             "width": 0.0355,
             "height": 0.08500000000000002
@@ -48,9 +48,9 @@
         "enchantment": null,
         "angler_quest": null
     },
-    "start_key": "f5",
-    "area_selector_key": "f6",
-    "stop_key": "f7",
+    "start_key": "F5",
+    "area_selector_key": "F6",
+    "stop_key": "F7",
     "screenshot_key": "f8",
     "tos_accepted": false,
     "roblox_bounds_cache": {

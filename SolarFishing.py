@@ -346,12 +346,14 @@ elif sys.platform == "darwin":
     # ScreenCaptureKit (preferred capture backend on macOS 12.3+)
     try:
         import ScreenCaptureKit as _SCK
-        from collections import OrderedDict
-        try:
-            from Foundation import NSRunLoop
-        except:
-            NSRunLoop = None
-        from ScreenCaptureKit import (SCShareableContent, SCContentFilter, SCStreamConfiguration, SCStream, SCStreamOutputType, SCStreamOutputTypeScreen)
+        from ScreenCaptureKit import (
+            SCShareableContent,
+            SCContentFilter,
+            SCStreamConfiguration,
+            SCStream,
+            SCStreamOutputType,
+            SCStreamOutputTypeScreen,
+        )
         from Foundation import NSDate, NSObject
         import objc
         _SCK_AVAILABLE = True
@@ -571,6 +573,339 @@ elif sys.platform.startswith("linux"):
             time.sleep(delay)
             xtest.fake_input(d, X.KeyRelease, keycode)
             d.sync()
+
+def _cm_time_make(value, timescale):
+    """CMTime for SCStreamConfiguration.minimumFrameInterval.
+    CMTimeMake is CoreMedia, not Quartz. Quartz.CMTimeMake raises
+    AttributeError on current PyObjC (lazy import has no such symbol).
+    """
+    if sys.platform == "darwin":
+        value = int(value)
+        timescale = int(timescale)
+        try:
+            import CoreMedia
+            return CoreMedia.CMTimeMake(value, timescale)
+
+        except Exception:
+            pass
+
+        maker = getattr(Quartz, "CMTimeMake", None) if sys.platform == "darwin" else None
+        if maker is not None:
+            try:
+                return maker(value, timescale)
+
+            except Exception:
+                pass
+
+        # kCMTimeFlags_Valid = 1. Layout matches Apple's CMTime (24 bytes).
+        import objc as _objc
+        try:
+            cm_time = _objc.createStructType("CMTime", b"{CMTime=qiIq}", ["value", "timescale", "flags", "epoch"],)
+        except Exception:
+            cm_time = _objc.lookUpStructType("CMTime")
+        return cm_time(value, timescale, 1, 0)
+
+    else:
+        return 0
+
+def _sck_cf_ptr(value):
+    """Address of a PyObjC opaque pointer (CMSampleBuffer / CVPixelBuffer)."""
+    if sys.platform == "darwin":
+        if value is None:
+            return 0
+
+        if isinstance(value, int):
+            return value
+
+        try:
+            import objc as _objc
+            raw = _objc.pyobjc_id(value)
+            if raw:
+                return int(raw)
+
+        except Exception:
+            pass
+
+        for attr in ("pointer", "__pointer__", "ptr"):
+            raw = getattr(value, attr, None)
+            if raw is None:
+                continue
+
+            try:
+                return int(raw)
+
+            except (TypeError, ValueError):
+                pass
+
+        try:
+            return int(ctypes.cast(value, ctypes.c_void_p).value or 0)
+
+        except Exception:
+            return 0
+
+    else:
+        return 0
+
+def _sck_coremedia():
+    if sys.platform == "darwin":
+        global _SCK_COREMEDIA
+        if _SCK_COREMEDIA is None:
+            lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreMedia.framework/CoreMedia")
+            lib.CMSampleBufferGetImageBuffer.argtypes = [ctypes.c_void_p]
+            lib.CMSampleBufferGetImageBuffer.restype = ctypes.c_void_p
+            _SCK_COREMEDIA = lib
+        return _SCK_COREMEDIA
+
+    else:
+        return None
+
+def _sck_corevideo():
+    if sys.platform == "darwin":
+        global _SCK_COREVIDEO
+        if _SCK_COREVIDEO is None:
+            lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreVideo.framework/CoreVideo")
+            lib.CVPixelBufferLockBaseAddress.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            lib.CVPixelBufferLockBaseAddress.restype = ctypes.c_int
+            lib.CVPixelBufferUnlockBaseAddress.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            lib.CVPixelBufferUnlockBaseAddress.restype = ctypes.c_int
+            lib.CVPixelBufferGetWidth.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetWidth.restype = ctypes.c_size_t
+            lib.CVPixelBufferGetHeight.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetHeight.restype = ctypes.c_size_t
+            lib.CVPixelBufferGetBytesPerRow.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetBytesPerRow.restype = ctypes.c_size_t
+            lib.CVPixelBufferGetBaseAddress.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetBaseAddress.restype = ctypes.c_void_p
+            lib.CVPixelBufferGetPixelFormatType.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetPixelFormatType.restype = ctypes.c_uint32
+            _SCK_COREVIDEO = lib
+        return _SCK_COREVIDEO
+
+    else:
+        return None
+
+def _sck_copy_bgra(pixel_addr):
+    """Copy a BGRA CVPixelBuffer by address. Returns a contiguous BGRA array."""
+    if sys.platform == "darwin":
+        cv = _sck_corevideo()
+        if cv.CVPixelBufferLockBaseAddress(pixel_addr, 1) != 0:
+            return None
+
+        try:
+            fmt = int(cv.CVPixelBufferGetPixelFormatType(pixel_addr))
+            if fmt != 0x42475241:
+                return None
+
+            width = int(cv.CVPixelBufferGetWidth(pixel_addr))
+            height = int(cv.CVPixelBufferGetHeight(pixel_addr))
+            bytes_per_row = int(cv.CVPixelBufferGetBytesPerRow(pixel_addr))
+            base = cv.CVPixelBufferGetBaseAddress(pixel_addr)
+            if not base or width <= 0 or height <= 0 or bytes_per_row < width * 4:
+                return None
+
+            raw = np.frombuffer(
+                ctypes.string_at(base, bytes_per_row * height), dtype=np.uint8
+            ).reshape(height, bytes_per_row)
+            return np.ascontiguousarray(raw[:, : width * 4]).reshape(height, width, 4)
+
+        finally:
+            cv.CVPixelBufferUnlockBaseAddress(pixel_addr, 1)
+    return np.empty((1, 1))
+
+def _sck_copy_bgra_pyobjc(image_buffer):
+    """PyObjC CoreVideo path. Base address exposes as_buffer; copy before unlock."""
+    if sys.platform == "darwin":
+        cv = getattr(Quartz, "CoreVideo", None)
+        if cv is None:
+            return None
+
+        width = int(cv.CVPixelBufferGetWidth(image_buffer))
+        height = int(cv.CVPixelBufferGetHeight(image_buffer))
+        bytes_per_row = int(cv.CVPixelBufferGetBytesPerRow(image_buffer))
+        if width <= 0 or height <= 0 or bytes_per_row < width * 4:
+            return None
+
+        cv.CVPixelBufferLockBaseAddress(image_buffer, 0)
+        try:
+            base = cv.CVPixelBufferGetBaseAddress(image_buffer)
+            if base is None or not hasattr(base, "as_buffer"):
+                return None
+
+            raw = np.frombuffer(base.as_buffer(bytes_per_row * height), dtype=np.uint8)
+            raw = raw.reshape(height, bytes_per_row)
+            return np.ascontiguousarray(raw[:, : width * 4]).reshape(height, width, 4)
+
+        finally:
+            cv.CVPixelBufferUnlockBaseAddress(image_buffer, 0)
+    else:
+        return np.empty((1, 1))
+
+def _sck_ci_to_srgb_bgr(image_buffer):
+    """Render a non-BGRA pixel buffer through CoreImage into sRGB BGR."""
+    if sys.platform == "darwin":
+        global _SCK_CI_CONTEXT
+        try:
+            ci_image = Quartz.CIImage.imageWithCVPixelBuffer_(image_buffer)
+        except Exception:
+            ci_image = None
+        if ci_image is None:
+            return None
+
+        try:
+            extent = ci_image.extent()
+            width = int(extent.size.width)
+            height = int(extent.size.height)
+        except Exception:
+            return None
+
+        if width <= 0 or height <= 0:
+            return None
+
+        try:
+            if _SCK_CI_CONTEXT is None:
+                options = {}
+                working = getattr(Quartz, "kCIContextWorkingColorSpace", None)
+                output = getattr(Quartz, "kCIContextOutputColorSpace", None)
+                if working is not None:
+                    options[working] = _QUARTZ_SRGB_COLOR_SPACE
+                if output is not None:
+                    options[output] = _QUARTZ_SRGB_COLOR_SPACE
+                _SCK_CI_CONTEXT = Quartz.CIContext.contextWithOptions_(options or None)
+            cg_image = _SCK_CI_CONTEXT.createCGImage_fromRect_(ci_image, extent)
+        except Exception:
+            return None
+
+        if cg_image is None:
+            return None
+
+        frame = cgimage_to_srgb_numpy(cg_image)
+        if frame is None:
+            return None
+
+        return np.ascontiguousarray(frame)
+
+    return np.empty((1, 1))
+
+def _sck_sample_to_bgr(sample_buffer):
+    """ScreenCaptureKit sample -> contiguous sRGB BGR uint8.
+    The SCStreamConfiguration is tagged with kCGColorSpaceSRGB, so SCK
+    already performs Display P3 -> sRGB conversion before handing us the
+    buffer. The raw BGRA bytes are therefore sRGB and must NOT be run
+    through another ColorSync P3 -> sRGB pass (that double-converts greens,
+    e.g. #9BFF9B -> #5CFF8A).
+    """
+    _sck_sample_to_bgr.last_error = None
+    if sys.platform != "darwin" or sample_buffer is None:
+        return None
+
+    try:
+        bgra = None
+        pixel_addr = _sck_coremedia().CMSampleBufferGetImageBuffer(_sck_cf_ptr(sample_buffer))
+        if pixel_addr:
+            bgra = _sck_copy_bgra(pixel_addr)
+        if bgra is None:
+            image_buffer = None
+            try:
+                import CoreMedia
+                image_buffer = CoreMedia.CMSampleBufferGetImageBuffer(sample_buffer)
+            except Exception as exc:
+                _sck_sample_to_bgr.last_error = exc
+                image_buffer = None
+            if image_buffer is not None:
+                bgra = _sck_copy_bgra_pyobjc(image_buffer)
+                if bgra is None:
+                    return _sck_ci_to_srgb_bgr(image_buffer)
+
+        if bgra is None:
+            if _sck_sample_to_bgr.last_error is None:
+                _sck_sample_to_bgr.last_error = "no BGRA image buffer"
+            return None
+
+        # Buffers are already sRGB (SCStreamConfiguration.colorSpaceName was
+        # set to kCGColorSpaceSRGB), so just strip the alpha channel.
+        return np.ascontiguousarray(bgra[:, :, :3])
+
+    except Exception as exc:
+        _sck_sample_to_bgr.last_error = exc
+        return None
+
+_sck_sample_to_bgr.last_error = None
+_SCK_CI_CONTEXT = None
+_SCK_COREMEDIA = None
+_SCK_COREVIDEO = None
+# ScreenCaptureKit
+if sys.platform == "darwin" and _SCK_AVAILABLE:
+    # Register before the class exists so the callback argument is a
+    # CMSampleBuffer, not a generic pointer (that path warns and then
+    # CMSampleBufferGetImageBuffer rejects it).
+    try:
+        objc.registerMetaDataForSelector(
+            b"NSObject",
+            b"stream:didOutputSampleBuffer:ofType:",
+            {
+                "arguments": {
+                    2: {"type": b"@"},
+                    3: {"type": b"^{opaqueCMSampleBuffer=}"},
+                    4: {"type": b"q"},
+                }
+            },
+        )
+    except Exception:
+        pass
+
+    import warnings
+    warnings.filterwarnings(
+        "ignore",
+        message=r"PyObjCPointer created:.*opaqueCMSampleBuffer",
+    )
+    class _SCStreamOutput(NSObject):
+        """
+        Delegate that receives CMSampleBuffers from an SCStream and forwards
+        them to a Python callback. Runs on a ScreenCaptureKit-owned thread.
+        """
+        def initWithCallback_(self, callback):
+            self = objc.super(_SCStreamOutput, self).init()
+            if self is None:
+                return None
+
+            self._callback = callback
+            return self
+
+        def stream_didOutputSampleBuffer_ofType_(self, stream, sample_buffer, output_type):
+            # SCStreamOutputTypeScreen is 0. A NewType wrapper must not drop frames.
+            try:
+                if int(output_type) != int(_SCK_OUTPUT_SCREEN):
+                    return
+
+            except Exception:
+                pass
+
+            try:
+                self._callback(sample_buffer)
+            except Exception:
+                # Never let an exception escape into the ObjC/CoreMedia
+                # callback — it would crash the process.
+                pass
+
+    # Without this, PyObjC wraps the callback argument as a generic pointer and
+    # warns "PyObjCPointer created: ... ^{opaqueCMSampleBuffer=}".
+    try:
+        objc.registerMetaDataForSelector(
+            b"NSObject",
+            b"stream:didOutputSampleBuffer:ofType:",
+            {
+                "arguments": {
+                    2: {"type": b"@"},
+                    3: {"type": b"^{opaqueCMSampleBuffer=}"},
+                    4: {"type": b"q"},
+                }
+            },
+        )
+    except Exception:
+        pass
+
+    import warnings
+    warnings.filterwarnings("ignore", message=r"PyObjCPointer created:.*opaqueCMSampleBuffer",)
 
 # Validate Tesseract Path
 def get_tesseract_path(configured_path=None):
@@ -1037,7 +1372,10 @@ class AreaSelector:
             def save_areas(self, areas):
                 return outer.save_areas(areas)
 
-        self.overlay_window = webview.create_window("Area Selector", self.HTML_FILE, js_api=_AreaSelectorApi(), transparent=False, frameless=True, easy_drag=False, on_top=True, resizable=False, focus=True, width=self.width, height=self.height, x=self.left, y=self.top, background_color="#000000", min_size=(10, 10))
+        self.overlay_window = webview.create_window("Area Selector", self.HTML_FILE, js_api=_AreaSelectorApi(), transparent=False, 
+                                                    frameless=True, easy_drag=False, on_top=True, resizable=False, focus=True, 
+                                                    width=self.width, height=self.height, x=self.left, y=self.top, background_color="#000000", 
+                                                    min_size=(10, 10))
         self._open = True
         self._visible = True
         self.overlay_window.events.closed += self._on_closed
@@ -1726,7 +2064,9 @@ class FishOverlay:
         self.top = top
         self.width = width
         self.height = height
-        self._overlay_window = webview.create_window("Fish Overlay", url=self.HTML_FILE, transparent=False, frameless=True, easy_drag=False, on_top=True, resizable=False, focus=False, width=self.width, height=self.height, x=self.left, y=self.top, background_color="#ffffff", min_size=(0.03 * SCREEN_WIDTH, 0.05 * SCREEN_HEIGHT))
+        self._overlay_window = webview.create_window("Fish Overlay", url=self.HTML_FILE, transparent=False, frameless=True, easy_drag=False, 
+                                                     on_top=True, resizable=False, focus=False, width=self.width, height=self.height, x=self.left, 
+                                                     y=self.top, background_color="#ffffff", min_size=(0.0125 * SCREEN_WIDTH, 0.025 * SCREEN_HEIGHT))
         self._open = True
         self._visible = True
         self._overlay_window.events.closed += self._on_closed
@@ -3756,7 +4096,10 @@ class Api:
                     self.camera.start(target_fps=60)
                 else:
                     if sys.platform == "darwin":
-                        target = self.capture_loop_quartz
+                        if _SCK_AVAILABLE:
+                            target = self.capture_loop_screencapturekit
+                        else:
+                            target = self.capture_loop_quartz
                     else:
                         target = self.capture_loop_mss
                     self.capture_thread = threading.Thread(target=target, daemon=True)
@@ -4198,6 +4541,7 @@ class Api:
 
         self.capture_id = 0
         while self.macro_running:
+            print("Quartz")
             if sys.platform == "darwin":
                 image = Quartz.CGWindowListCreateImage(Quartz.CGRectInfinite, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID, Quartz.kCGWindowImageBestResolution)
             else:
@@ -4214,6 +4558,271 @@ class Api:
             self.capture_frame = self._normalize_capture_size(frame)
             self.capture_id += 1
             time.sleep(self.scan_delay)
+
+    def _build_sck_stream(self, display):
+        """Create an SCStream the same way the working ScreenCaptureKit probe does.
+        Pixel size comes from the SCDisplay (pixels), not SCREEN_WIDTH * scale —
+        a doubled Retina size starts cleanly and then never delivers a frame.
+
+        We explicitly tag the stream as sRGB via colorSpaceName so SCK performs
+        Display P3 -> sRGB conversion for us, matching what Quartz/MSS return.
+        Without this, the raw BGRA buffer is untagged (effectively Display P3 on
+        modern Macs) and running a second P3 -> sRGB ColorSync pass on it
+        over-converts greens (e.g. #9BFF9B -> #5CFF8A).
+        """
+        if sys.platform == "darwin":
+            content_filter = SCContentFilter.alloc().initWithDisplay_excludingWindows_(
+                display, []
+            )
+            config = SCStreamConfiguration.alloc().init()
+            try:
+                width = int(display.width())
+                height = int(display.height())
+            except Exception:
+                width = 0
+                height = 0
+            if width <= 0 or height <= 0:
+                width = int(self.SCREEN_WIDTH * get_scale_factor())
+                height = int(self.SCREEN_HEIGHT * get_scale_factor())
+            config.setWidth_(width)
+            config.setHeight_(height)
+            # kCVPixelFormatType_32BGRA
+            config.setPixelFormat_(0x42475241)
+            config.setShowsCursor_(False)
+            try:
+                # 60 FPS -> interval = 1/60 s. CMTimeMake(1, 60).
+                config.setMinimumFrameInterval_(_cm_time_make(1, 60))
+            except Exception:
+                pass
+            # Ask SCK to deliver sRGB. This makes the CVPixelBuffer carry an
+            # sRGB-tagged color space, and SCK does the P3 -> sRGB transform
+            # internally, so the bytes we receive are already sRGB (matching
+            # MSS/Quartz). If we leave this unset, the buffer is untagged and
+            # _sck_sample_to_bgr's ColorSync P3->sRGB pass double-converts.
+            try:
+                from Foundation import NSString
+                # kCGColorSpaceSRGB is the CFString constant name CoreGraphics
+                # uses for the sRGB color space.
+                config.setColorSpaceName_("kCGColorSpaceSRGB")
+            except Exception:
+                # Some PyObjC builds want the raw CFString value instead.
+                try:
+                    config.setColorSpaceName_(Quartz.kCGColorSpaceSRGB)
+                except Exception:
+                    pass
+
+            self._sck_filter = content_filter
+            self._sck_config = config
+            stream = SCStream.alloc().initWithFilter_configuration_delegate_(
+                content_filter, config, None
+            )
+            return stream
+        else:
+            print("ScreenCaptureKit activated on windows, stopping.")
+            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
+
+    def capture_loop_screencapturekit(self):
+        """
+        Continuous capture loop using ScreenCaptureKit (macOS 12.3+).
+        Falls back to capture_loop_quartz if SCK is unavailable, fails to
+        start, or produces no frames within a short grace period.
+        """
+        if sys.platform == "darwin":
+            if not _SCK_AVAILABLE:
+                return self.capture_loop_quartz()
+
+            if not self.macro_running:
+                return
+
+            #  Resolve the primary display 
+            display_holder = {"display": None, "error": None}
+            done = threading.Event()
+            def _content_handler(content, error):
+                try:
+                    if error:
+                        display_holder["error"] = error
+                    elif content is None:
+                        display_holder["error"] = "no shareable content"
+                    else:
+                        displays = content.displays()
+                        if displays and len(displays) > 0:
+                            display_holder["display"] = displays[0]
+                        else:
+                            display_holder["error"] = "no displays"
+                finally:
+                    done.set()
+            SCShareableContent.getShareableContentWithCompletionHandler_(_content_handler)
+            # Pump the run loop while we wait (do NOT block on Event.wait here).
+            deadline = time.time() + 5.0
+            while not done.is_set() and time.time() < deadline:
+                if not self.macro_running:
+                    return
+
+                try:
+                    from Foundation import NSRunLoop
+                    NSRunLoop.currentRunLoop().runUntilDate_(
+                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
+                    )
+                except Exception:
+                    time.sleep(0.05)
+            display = display_holder.get("display")
+            if display is None:
+                err = display_holder.get("error")
+                self.set_status(f"ScreenCaptureKit unavailable ({err}); using Quartz")
+                print(f"ScreenCaptureKit Error\n{err}")
+                return self.capture_loop_quartz()
+
+            #  Sample callback (runs on SCK's dispatch queue) 
+            self._sck_sample_count = 0
+            self._sck_convert_fail = 0
+            def _on_sample(sample_buffer):
+                if not self.macro_running:
+                    return
+
+                self._sck_sample_count += 1
+                try:
+                    frame = _sck_sample_to_bgr(sample_buffer)
+                except Exception as exc:
+                    self._sck_convert_fail += 1
+                    self.set_status(f"ScreenCaptureKit sample conversion failed: {exc}")
+                    print("ScreenCaptureKit sample conversion error:\n", traceback.format_exc())
+                    return
+
+                if frame is None:
+                    self._sck_convert_fail += 1
+                    return
+
+                self.capture_frame = frame
+                self.capture_id = self.capture_id + 1
+            output = _SCStreamOutput.alloc().initWithCallback_(_on_sample)
+            self._sck_output = output  # keep the delegate alive
+            #  Create + configure the stream -
+            try:
+                stream = self._build_sck_stream(display)
+                self._sck_stream = stream
+                added = stream.addStreamOutput_type_sampleHandlerQueue_error_(
+                    output,
+                    _SCK_OUTPUT_SCREEN,
+                    None,
+                    None,
+                )
+                add_error = None
+                if isinstance(added, tuple):
+                    add_ok = added[0]
+                    add_error = added[1] if len(added) > 1 else None
+                else:
+                    add_ok = added
+                # BOOL methods return True. None is success on builds that drop the error out-param.
+                if add_ok is False or add_error:
+                    raise RuntimeError(f"addStreamOutput failed: {add_error or add_ok}")
+
+            except Exception as e:
+                self.set_status(f"ScreenCaptureKit setup failed: {e}; using Quartz")
+                print("ScreenCaptureKit setup failed:\n", traceback.format_exc())
+                return self.capture_loop_quartz()
+
+            #  Start and pump the run loop while waiting --
+            started = threading.Event()
+            start_error = {"error": None}
+            def _start_handler(error):
+                start_error["error"] = error
+                started.set()
+            try:
+                stream.startCaptureWithCompletionHandler_(_start_handler)
+            except Exception as e:
+                self.set_status(f"ScreenCaptureKit start raised: {e}; using Quartz")
+                print("ScreenCaptureKit start raised:\n", traceback.format_exc())
+                return self.capture_loop_quartz()
+
+            start_deadline = time.time() + 5.0
+            while (self.macro_running
+                and not started.is_set()
+                and time.time() < start_deadline):
+                try:
+                    from Foundation import NSRunLoop
+                    NSRunLoop.currentRunLoop().runUntilDate_(
+                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
+                    )
+                except Exception:
+                    time.sleep(0.05)
+            if not started.is_set() or start_error["error"] is not None:
+                self.set_status(
+                    f"ScreenCaptureKit start failed "
+                    f"({start_error['error']}); using Quartz"
+                )
+                print("ScreenCaptureKit start raised:\n", start_error['error'])
+                try:
+                    stream.stopCaptureWithCompletionHandler_(lambda e: None)
+                except Exception:
+                    pass
+
+                return self.capture_loop_quartz()
+
+            #  Wait for the FIRST frame 
+            # If the delegate never fires (permissions, bad format, blocked
+            # queue), capture_frame stays None forever. Detect that and fall
+            # back so the user doesn't get a silently dead macro.
+            first_frame_deadline = time.time() + 3.0
+            while (self.macro_running
+                and self.capture_frame is None
+                and time.time() < first_frame_deadline):
+                try:
+                    from Foundation import NSRunLoop
+                    NSRunLoop.currentRunLoop().runUntilDate_(
+                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
+                    )
+                except Exception:
+                    time.sleep(0.05)
+            if self.capture_frame is None:
+                samples = getattr(self, "_sck_sample_count", 0)
+                failed = getattr(self, "_sck_convert_fail", 0)
+                if samples:
+                    self.set_status(
+                        f"ScreenCaptureKit frames failed color conversion "
+                        f"({failed}/{samples}); using Quartz"
+                    )
+                    print(
+                        f"ScreenCaptureKit received {samples} sample(s) but "
+                        f"color conversion failed ({failed}): "
+                        f"{getattr(_sck_sample_to_bgr, 'last_error', None)}"
+                    )
+                else:
+                    self.set_status(
+                        "ScreenCaptureKit produced no frames; using Quartz"
+                    )
+                    print("ScreenCaptureKit produced no frames")
+                try:
+                    stream.stopCaptureWithCompletionHandler_(lambda e: None)
+                except Exception:
+                    pass
+
+                return self.capture_loop_quartz()
+
+            #  Idle loop — frames arrive on the SCK callback thread -
+            try:
+                from Foundation import NSRunLoop
+            except Exception:
+                NSRunLoop = None
+            while self.macro_running:
+                if NSRunLoop is not None:
+                    NSRunLoop.currentRunLoop().runUntilDate_(
+                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
+                    )
+                else:
+                    time.sleep(0.05)
+            #  Stop cleanly --
+            try:
+                stop_done = threading.Event()
+                def _stop_handler(error):
+                    stop_done.set()
+                stream.stopCaptureWithCompletionHandler_(_stop_handler)
+                stop_done.wait(timeout=3.0)
+            except Exception:
+                pass
+
+        else:
+            print("ScreenCaptureKit activated on windows, stopping.")
+            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
 
     def process_image_for_ocr(self, img):
         # Convert To Grayscale
@@ -6262,13 +6871,10 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         # Areas
         shake_left, shake_top, shake_right, shake_bottom, shake_width, shake_height = self.get_areas("shake")
         # Perfect Cast Settings
-        perfect_cast_method = self.vars["perfect_cast_method"].lower()
         fall_scan_timeout = float(self.vars["fall_scan_timeout"])
         self.scan_delay = float(self.vars["cast_scan_delay"])
         # Last Values (Failsafe)
         last_capture_id = 0
-        is_initial_run = True
-        green_detected = False
         start_time = time.time()
         last_time = time.time()
         self.hold_mouse()
@@ -6276,22 +6882,10 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         released = False
         # Simple Method Variables
         speed_samples = []
-        white_positions = []
-        white_timestamps = []
         max_speed_samples = 20
         release_delay = float(self.vars["release_delay_simple"])
         perfect_threshold = float(self.vars["perfect_threshold"])
         release_timing = max(-50.0, min(50.0, release_delay))
-        # Velocity Method Variables
-        if perfect_cast_method == "velocity":
-            white_positions = []
-            white_timestamps = []
-            MAX_VELOCITY_SAMPLES = 10
-            last_time_to_impact = None
-            scaling_factor = 1920 / SCREEN_WIDTH
-        if perfect_cast_method == "prediction":
-            highest_cast_percentage = 100
-            highest_cast_percentage_updated = False
         # Initialize Tracking Variables
         # These are ALWAYS in shake-image coordinate space
         green_abs_top = 0
@@ -6351,8 +6945,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             green_found = False
             if cached_green is None:
                 # Full scan in shake_img coordinate space
-                g_left, g_top = self.pixel_search_all( shake_img, "green_cast_color", "green_cast_tolerance" )
-                g_right, g_bottom = self.pixel_search_all( shake_img, "green_cast_color", "green_cast_tolerance", 1 )
+                g_left, g_top = self.pixel_search_all(shake_img, "green_cast_color", "green_cast_tolerance")
+                g_right, g_bottom = self.pixel_search_all(shake_img, "green_cast_color", "green_cast_tolerance", 1)
                 if g_top is not None and g_bottom is not None and g_left is not None and g_right is not None:
                     cached_green = (g_left, g_top, g_right, g_bottom)
                     green_found = True
@@ -6364,8 +6958,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 pad_r = min(shake_width, cr + green_padding)
                 pad_b = min(shake_height, cb + green_padding)
                 green_img = shake_img[pad_t:pad_b, pad_l:pad_r]
-                lg_left, lg_top = self.pixel_search_all( green_img, "green_cast_color", "green_cast_tolerance" )
-                lg_right, lg_bottom = self.pixel_search_all( green_img, "green_cast_color", "green_cast_tolerance", 1 )
+                lg_left, lg_top = self.pixel_search_all(green_img, "green_cast_color", "green_cast_tolerance")
+                lg_right, lg_bottom = self.pixel_search_all(green_img, "green_cast_color", "green_cast_tolerance", 1)
                 if (lg_top is not None and lg_bottom is not None and lg_left is not None and lg_right is not None):
                     # Convert back to shake_img coords
                     g_left = lg_left + pad_l
@@ -6416,8 +7010,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                         white_found = True
             else:
                 # Full scan of shake_img
-                w_left_rel, w_top_rel = self.pixel_search_all( shake_img, "white_cast_color", "white_cast_tolerance" )
-                w_right_rel, w_bottom_rel = self.pixel_search_all( shake_img, "white_cast_color", "white_cast_tolerance", 1 )
+                w_left_rel, w_top_rel = self.pixel_search_all(shake_img, "white_cast_color", "white_cast_tolerance")
+                w_right_rel, w_bottom_rel = self.pixel_search_all(shake_img, "white_cast_color", "white_cast_tolerance", 1)
                 if (w_top_rel is not None and w_bottom_rel is not None and w_left_rel is not None and w_right_rel is not None):
                     white_abs_left = w_left_rel
                     white_abs_top = w_top_rel
@@ -6453,202 +7047,55 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             if fish_overlay == True:
                 self.fish_overlay.draw(5, green_abs_top, 30, green_abs_bottom, "red")
                 self.fish_overlay.draw(5, white_abs_top, 30, white_abs_bottom, "green")
-            # RELEASE LOGIC (only runs when we have a valid distance)
-            if perfect_cast_method == "simple":
-                # Simple (Percentage-Based) Method
-                actual_fill_percentage = (1 - (current_distance / total_distance)) * 100
-                self.status_overlay.set_line(2, "Actual Fill Percentage", f"{round(actual_fill_percentage)}")
-                fill_speed = 0.0
-                position_offset_percent = 0.0
-                if last_fill_percentage is not None and last_frame_time is not None:
-                    time_delta = current_time - last_frame_time
-                    if time_delta > 0:
-                        fill_change = actual_fill_percentage - last_fill_percentage
-                        if fill_change < -50:
-                            last_fill_percentage = None
-                            last_frame_time = None
-                            reached_bottom_5_percent = False
-                            speed_samples.clear()
-                        elif fill_change > 0:
-                            instant_fill_speed = fill_change / time_delta
-                            speed_samples.append(instant_fill_speed)
-                            if len(speed_samples) > max_speed_samples:
-                                speed_samples.pop(0)
-                if speed_samples:
-                    fill_speed = sum(speed_samples) / len(speed_samples)
-                    base_offset = 1.5 * math.log(1 + fill_speed / 25.0)
-                    if release_timing < 0:
-                        base_multiplier = 1.0 - (release_timing / 5.0)
-                        speed_scale = min(6.0, (fill_speed / 100.0) ** 2)
-                        timing_multiplier = 1.0 + (base_multiplier - 1.0) * speed_scale
-                        position_offset_percent = max(0.0, min(50.0, base_offset * timing_multiplier))
-                    else:
-                        position_offset_percent = max(0.0, min(50.0, base_offset))
-                predicted_fill_percentage = actual_fill_percentage + position_offset_percent
-                self.status_overlay.set_line(3, "Predicted Fill Percentage: ", f"{round(predicted_fill_percentage)}")
-                offset_pixels = int((position_offset_percent / 100.0) * total_distance)
-                predicted_white_y_top = white_abs_top - offset_pixels
-                bottom_threshold = 5.0 + position_offset_percent
-                if predicted_fill_percentage <= bottom_threshold and not reached_bottom_5_percent:
-                    reached_bottom_5_percent = True
-                    last_fill_percentage = None
-                    last_frame_time = None
-                    speed_samples.clear()
-                if release_timing <= 0:
-                    release_threshold = perfect_threshold
+            # Percentage-Based Release
+            actual_fill_percentage = (1 - (current_distance / total_distance)) * 100
+            self.status_overlay.set_line(2, "Actual Fill Percentage", f"{round(actual_fill_percentage)}")
+            fill_speed = 0.0
+            position_offset_percent = 0.0
+            if last_fill_percentage is not None and last_frame_time is not None:
+                time_delta = current_time - last_frame_time
+                if time_delta > 0:
+                    fill_change = actual_fill_percentage - last_fill_percentage
+                    if fill_change < -50:
+                        last_fill_percentage = None
+                        last_frame_time = None
+                        reached_bottom_5_percent = False
+                        speed_samples.clear()
+                    elif fill_change > 0:
+                        instant_fill_speed = fill_change / time_delta
+                        speed_samples.append(instant_fill_speed)
+                        if len(speed_samples) > max_speed_samples:
+                            speed_samples.pop(0)
+            if speed_samples:
+                fill_speed = sum(speed_samples) / len(speed_samples)
+                base_offset = 1.5 * math.log(1 + fill_speed / 25.0)
+                if release_timing < 0:
+                    base_multiplier = 1.0 - (release_timing / 5.0)
+                    speed_scale = min(6.0, (fill_speed / 100.0) ** 2)
+                    timing_multiplier = 1.0 + (base_multiplier - 1.0) * speed_scale
+                    position_offset_percent = max(0.0, min(50.0, base_offset * timing_multiplier))
                 else:
-                    release_threshold = perfect_threshold + (release_timing / 50.0) * 4.5
-                if reached_bottom_5_percent and predicted_fill_percentage >= release_threshold:
-                    released = True
-                    break
+                    position_offset_percent = max(0.0, min(50.0, base_offset))
+            predicted_fill_percentage = actual_fill_percentage + position_offset_percent
+            self.status_overlay.set_line(3, "Predicted Fill Percentage: ", f"{round(predicted_fill_percentage)}")
+            offset_pixels = int((position_offset_percent / 100.0) * total_distance)
+            predicted_white_y_top = white_abs_top - offset_pixels
+            bottom_threshold = 5.0 + position_offset_percent
+            if predicted_fill_percentage <= bottom_threshold and not reached_bottom_5_percent:
+                reached_bottom_5_percent = True
+                last_fill_percentage = None
+                last_frame_time = None
+                speed_samples.clear()
+            if release_timing <= 0:
+                release_threshold = perfect_threshold
+            else:
+                release_threshold = perfect_threshold + (release_timing / 50.0) * 4.5
+            if reached_bottom_5_percent and predicted_fill_percentage >= release_threshold:
+                released = True
+                break
 
-                last_fill_percentage = actual_fill_percentage
-                last_frame_time = current_time
-            elif perfect_cast_method == "velocity":  # perfect_cast_method == "velocity" (VELOCITY-BASED METHOD)
-                # Velocity Tracking
-                white_positions.append((0, white_abs_top))  # x is irrelevant; track Y only
-                white_timestamps.append(current_time)
-                if len(white_positions) > MAX_VELOCITY_SAMPLES:
-                    white_positions.pop(0)
-                    white_timestamps.pop(0)
-                # Local_Distance: Pixels Remaining Until White Reaches Green
-                local_distance = current_distance  # white_abs_top - green_abs_top; positive = white below green
-                # Velocity-Band Predictive Release
-                if len(white_positions) >= 3:
-                    velocity_y = self._calculate_speed_and_predict(white_positions, white_timestamps)
-                    min_speed = 5 * scaling_factor
-                    if velocity_y is not None and abs(velocity_y) > min_speed:
-                        white_above_green = white_abs_top < green_abs_top
-                        moving_toward_green = (white_above_green and velocity_y > 0) or (not white_above_green and velocity_y < 0)
-                        if moving_toward_green and local_distance > 0:
-                            time_to_impact = local_distance / abs(velocity_y)
-                            self.status_overlay.set_line(3, "Time To Impact: ", round(time_to_impact, 2))
-                            # Bounce/Miss Detection: If time_to_impact Suddenly Grows When Very Close, We Passed Green
-                            bounce_threshold = 40 * scaling_factor
-                            if last_time_to_impact is not None and local_distance < bounce_threshold:
-                                if time_to_impact > last_time_to_impact * 1.3:
-                                    self.release_mouse()
-                                    released = True
-                            if not released:
-                                # Velocity-Band Reaction Delays (Tuned At 1440P)
-                                v = abs(velocity_y)
-                                if v < 700 * scaling_factor:
-                                    reaction_delay = 0.060
-                                    timing_key = "perfect_cast_timing_700"
-                                elif v < 800 * scaling_factor:
-                                    reaction_delay = 0.058
-                                    timing_key = "perfect_cast_timing_800"
-                                elif v < 900 * scaling_factor:
-                                    reaction_delay = 0.057
-                                    timing_key = "perfect_cast_timing_900"
-                                elif v < 1000 * scaling_factor:
-                                    reaction_delay = 0.056
-                                    timing_key = "perfect_cast_timing_1000"
-                                elif v < 1100 * scaling_factor:
-                                    reaction_delay = 0.055
-                                    timing_key = "perfect_cast_timing_1100"
-                                elif v < 1200 * scaling_factor:
-                                    reaction_delay = 0.050
-                                    timing_key = "perfect_cast_timing_1200"
-                                elif v < 1300 * scaling_factor:
-                                    reaction_delay = 0.048
-                                    timing_key = "perfect_cast_timing_1300"
-                                elif v < 1400 * scaling_factor:
-                                    reaction_delay = 0.047
-                                    timing_key = "perfect_cast_timing_1400"
-                                elif v < 1500 * scaling_factor:
-                                    reaction_delay = 0.046
-                                    timing_key = "perfect_cast_timing_1500"
-                                elif v < 1600 * scaling_factor:
-                                    reaction_delay = 0.050
-                                    timing_key = "perfect_cast_timing_1600"
-                                else:
-                                    reaction_delay = 0.049
-                                    timing_key = "perfect_cast_timing_1600_plus"
-                                velocity_overlay = int(timing_key.strip("perfect_cast_timing_").replace("_plus", "+")) - 100
-                                self.status_overlay.set_line(2, "Velocity: ", f"{velocity_overlay}")
-                                timing_adjustment_ms = self._get_var_number(timing_key, 0, int)
-                                reaction_delay += timing_adjustment_ms * 0.001
-                                if time_to_impact <= reaction_delay:
-                                    self.release_mouse()
-                                    released = True
-                            last_time_to_impact = time_to_impact
-                # Slow-Speed / Emergency Distance Fallbacks
-                if not released:
-                    slow_threshold = total_distance * 0.05  # within 5% of green
-                    emergency_threshold = total_distance * 0.025
-                    self.status_overlay.set_line(3, "Local Distance: ", local_distance)
-                    if local_distance <= emergency_threshold:
-                        self.release_mouse()
-                        released = True
-                    elif local_distance <= slow_threshold and len(white_positions) >= 3:
-                        # Confirm Approach: Latest Distance < Oldest Distance
-                        recent_dists = [p[1] - green_abs_top for p in white_positions[-3:]]
-                        if recent_dists[-1] < recent_dists[0]:
-                            self.release_mouse()
-                            released = True
-                if released:
-                    break
-
-            elif perfect_cast_method == "prediction":  # perfect_cast_method == "prediction" (PREDICTION METHOD)
-                # Simple (Percentage-Based) Method
-                actual_fill_percentage = (1 - (current_distance / total_distance)) * 100
-                fill_speed = 0.0
-                position_offset_percent = 0.0
-                if last_fill_percentage is not None and last_frame_time is not None:
-                    time_delta = current_time - last_frame_time
-                    if time_delta > 0:
-                        fill_change = actual_fill_percentage - last_fill_percentage
-                        if fill_change < -50:
-                            last_fill_percentage = None
-                            last_frame_time = None
-                            reached_bottom_5_percent = False
-                            speed_samples.clear()
-                        elif fill_change > 0:
-                            instant_fill_speed = fill_change / time_delta
-                            speed_samples.append(instant_fill_speed)
-                            if len(speed_samples) > max_speed_samples:
-                                speed_samples.pop(0)
-                if speed_samples:
-                    fill_speed = sum(speed_samples) / len(speed_samples)
-                    base_offset = 1.5 * math.log(1 + fill_speed / 25.0)
-                    if release_timing < 0:
-                        base_multiplier = 1.0 - (release_timing / 5.0)
-                        speed_scale = min(6.0, (fill_speed / 100.0) ** 2)
-                        timing_multiplier = 1.0 + (base_multiplier - 1.0) * speed_scale
-                        position_offset_percent = max(0.0, min(50.0, base_offset * timing_multiplier))
-                    else:
-                        position_offset_percent = max(0.0, min(50.0, base_offset))
-                predicted_fill_percentage = actual_fill_percentage + position_offset_percent
-                offset_pixels = int((position_offset_percent / 100.0) * total_distance)
-                predicted_white_y_top = white_abs_top - offset_pixels
-                bottom_threshold = 5.0 + position_offset_percent
-                if predicted_fill_percentage <= bottom_threshold and not reached_bottom_5_percent:
-                    reached_bottom_5_percent = True
-                    last_fill_percentage = None
-                    last_frame_time = None
-                    speed_samples.clear()
-                if last_fill_percentage is not None:
-                    cast_velocity = actual_fill_percentage - last_fill_percentage
-                else:
-                    cast_velocity = 0.1
-                if cast_velocity < 0:
-                    if highest_cast_percentage_updated == False:
-                        # Store The Highest Percentage From The Previous Bar Movement
-                        highest_cast_percentage = last_fill_percentage
-                        highest_cast_percentage_updated = True
-                        time.sleep(0.2)
-                if release_timing <= 0:
-                    release_threshold = highest_cast_percentage
-                else:
-                    release_threshold = highest_cast_percentage + (release_timing / 50.0) * 4.5
-                self.status_overlay.set_line(2, "Highest Cast Percentage: ", round(highest_cast_percentage, 2))
-                if reached_bottom_5_percent and predicted_fill_percentage >= release_threshold:
-                    released = True
-                    break
-
-                last_fill_percentage = actual_fill_percentage
-                last_frame_time = current_time
+            last_fill_percentage = actual_fill_percentage
+            last_frame_time = current_time
             if time.time() - start_time > fall_scan_timeout:
                 break
 
@@ -8013,7 +8460,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 # print(
                 #     f"[GATE3 COMET {elapsed:.3f}s] {action} | Bar: {bar_center_x:4d}px | Icon: {icon_center_x:4d}px | "
                 #     f"Err: {error:+5.1f}px | BarVel: {bar_velocity:+6.1f} | P: {kp*error:+6.2f} | D: {-kd*bar_velocity:+6.2f}"
-                # )
+                #)
             # If one is missing, just continue without mouse actions
             last_capture_id = self.capture_id
 
@@ -8086,7 +8533,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         bar_size = 0
         bar_center = 0
         error = 0
-        line_coords = []
         note_x = 0
         note_y_ratio = 0
         time_delta = 0
@@ -8104,6 +8550,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         bag_spam_cycle = 0
         color_check_bar_velocity = 0.0
         color_check_target_velocity = 0.0
+        bar_velocity = 0
         initial_target_gap = None
         last_valid_shape_name = "None"
         # YOLO check
@@ -8121,7 +8568,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             if self.capture_id == last_capture_id:
                 time.sleep(self.scan_delay)
                 continue
-
             elif self.capture_frame is None:
                 time.sleep(self.scan_delay)
                 continue
@@ -8486,8 +8932,12 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 bar_center = (left_x + right_x) / 2.0
             # Fish Overlay
             if fish_overlay == True:
+                try:
+                    color = "green" if detection_source == 0 else "yellow"
+                except:
+                    color = "green"
                 self.fish_overlay.draw(
-                    x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color="green",
+                    x1=left_x, y1=overlay_height*0.15, x2=right_x, y2=overlay_height*0.85, color=color,
                     show_bar_center=True
                 )
                 if left_boundary is not None:
@@ -8506,6 +8956,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             time_delta = current_time - last_time
             if time_delta < 0.001:
                 time_delta = 0.001
+            bar_velocity = bar_center - last_bar_center
             # print("(left_x - last_left_x) / time_delta:", (left_x - last_left_x) / self.scan_delay)
             if fish_x is not None:
                 error = fish_x - bar_center

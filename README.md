@@ -8,7 +8,7 @@ For more details, open the LICENSE.txt file.
 
 Pre-built versions are available for supported platforms on the official releases page:
 
-[Official Downloads / Releases](https://sites.google.com/view/icf-automation-network/downloads?authuser=0)
+[Official Downloads / Releases](https://catman2608.github.io/PyWare-Backend/)
 
 If a pre-built version is not available for your system, follow the source installation guide below.
 
