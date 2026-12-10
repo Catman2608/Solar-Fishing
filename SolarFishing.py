@@ -1075,11 +1075,6 @@ def open_base_folder(folder=EDITABLE_PATH):
 # 2. That'S It — Selector Ui, Save/Load, Defaults, And The Show/Hide Menu
 #      all pick it up automatically.  Use get_areas("your_key") later if needed.
 AREA_CONFIG = {
-    "shake": {
-        "color": "#df0000",
-        "label": "Shake Box",
-        "default": {"x": 0.1041, "y": 0.0935, "width": 0.7917, "height": 0.7058},
-    },
     "fish": {
         "color": "#00beff",
         "label": "Fish Box",
@@ -1456,9 +1451,6 @@ class AreaSelector:
                 visible_areas.append("fish_tranquility")
             else:
                 visible_areas.append("fish")
-            if data["shake_mode"] != "navigation":
-                if special_rod != "tranquility":
-                    visible_areas.append("shake")
             if data["detection_method"] == "friend_area" or data["restart_method"] == "friend_area":
                 visible_areas.append("friend")
             if data["auto_totem"] == True:
@@ -2780,14 +2772,15 @@ class Api:
         self.session_start = 0.0
         self.catch_rate = 0.0
         # ONNX model (lazy loaded)
+        self.roblox_bounds = {}
         self.yolo_model = None
-        self.shake_model = None
         # Message box synchronization (custom banner)
         self.misc_settings = {}
         self._message_box_event = None
         self._message_box_result = None
         self.perfect_catch_rate = 0.0
         self.current_cycle = 0
+        self.middle_top = 0
         self.scale_x_1440 = SCREEN_WIDTH / 2560
         self.scale_y_1440 = SCREEN_HEIGHT / 1440
         self.scale_x_1080 = SCREEN_WIDTH / 1920
@@ -3795,9 +3788,6 @@ class Api:
                 visible_areas.append("fish_tranquility")
             else:
                 visible_areas.append("fish")
-            if self.vars["shake_mode"] != "navigation":
-                if special_rod != "tranquility":
-                    visible_areas.append("shake")
             if self.vars["detection_method"] == "friend_area" or self.vars["restart_method"] == "friend_area":
                 visible_areas.append("friend")
             if self.vars["auto_totem"] == True:
@@ -4021,7 +4011,7 @@ class Api:
     def start_eyedropper(self, color_key=None):
         """Open the color picker overlay.
         color_key (optional): settings field name to write the result into
-        (e.g. 'fish_color', 'shake_color'). The main UI is also notified via
+        (e.g. 'fish_color', 'bar_color'). The main UI is also notified via
         onColorPicked / setPickedColor and by updating matching input elements.
         """
         if not hasattr(self, "eyedropper") or self.eyedropper is None:
@@ -4088,6 +4078,7 @@ class Api:
                 self.macro_running = True
                 # Detect Roblox window (falls back to full-screen coordinates)
                 self.roblox_bounds = self.detect_roblox()
+                self.update_middle_area_cache()
                 # Save Current Settings To Config Before Starting
                 self.save_settings(self.current_config, self.vars)
                 # Start the camera thread first
@@ -5434,6 +5425,30 @@ class Api:
         square = [s for s in remaining if s['center'] != triangle['center']][0]
         return triangle['center'], circle['center'], square['center']
 
+    def update_middle_area_cache(self):
+        fish_left, fish_top, fish_right, fish_bottom, fish_width, fish_height = self.get_areas("fish")
+        if not self.roblox_bounds:
+            self.roblox_bounds = self.detect_roblox()
+        try:
+            left = int(self.roblox_bounds["left"])
+            top = int(self.roblox_bounds["top"])
+            width = int(self.roblox_bounds["width"])
+            height = int(self.roblox_bounds["height"])
+        except:
+            left = 0
+            top = 0
+            width = int(SCREEN_WIDTH)
+            height = int(SCREEN_HEIGHT)
+        detect_left = left + int(width * 0.3)
+        detect_right = int(left + (width * 0.7))
+        detect_top = int(top)
+        detect_bottom = int(top + (height * 0.2))
+        frame = self.capture_single_frame()
+        detect_img = frame[detect_top:detect_bottom, detect_left:detect_right]
+        detect_x, detect_y = self.pixel_search(detect_img, "#ecefef", 10, 1)
+        self.middle_top = detect_y if detect_y is not None else 0
+        self.middle_height = abs(fish_top - self.middle_top)
+
     def auto_download_yolo_model(self):
         # Fill these in with your repo details
         REPO = "Solar-Fishing"
@@ -5450,10 +5465,7 @@ class Api:
 
         for filename in files:
             try:
-                if "Shake" not in filename:
-                    current_yolo_path = os.path.join(CONFIGS_PATH, f"{filename.replace(".onnx", "")}", "model.onnx")
-                else:
-                    current_yolo_path = os.path.join(CONFIGS_PATH, "Shake.onnx")
+                current_yolo_path = os.path.join(CONFIGS_PATH, f"{filename.replace(".onnx", "")}", "model.onnx")
                 url = f"{base_url}/{filename}"
                 self.set_status(f"Downloading {filename}...")
                 r = requests.get(url, stream=True, allow_redirects=True)
@@ -5511,38 +5523,6 @@ class Api:
                 print(f"✓ Model loaded successfully")
             except Exception as e:
                 print(f"ERROR loading model: {e}")
-                return False
-        
-        return True
-    
-    def _load_shake_model(self):
-        """Lazy load shake ONNX model when needed"""
-        if self.shake_model is None:
-            model_name = os.path.join(CONFIGS_PATH, "Shake.onnx")
-            
-            if model_name == "None" or not model_name:
-                print("ERROR: No shake model selected!")
-                return False
-            
-            if getattr(sys, 'frozen', False):
-                app_dir = os.path.dirname(sys.executable)
-            else:
-                app_dir = os.path.dirname(os.path.abspath(__file__))
-            
-            model_path = os.path.join(app_dir, model_name)
-            
-            if not os.path.exists(model_path):
-                print(f"ERROR: Shake model file not found: {model_path}")
-                return False
-            
-            try:
-                print(f"Loading shake ONNX model: {model_name}...")
-                self.root.update()
-                # Shake model typically only has "icon" class
-                self.shake_model = YOLOOnnx(model_path, class_names=["icon"])
-                print(f"✓ Shake model loaded successfully")
-            except Exception as e:
-                print(f"ERROR loading shake model: {e}")
                 return False
         
         return True
@@ -6326,7 +6306,8 @@ class Api:
 
         self.set_status("Macro Stopped")
     def start_fishing_harpoon(self):
-        shake_left, shake_top, shake_right, shake_bottom, _, _ = self.get_areas("shake")
+        shake_left, _, shake_right, shake_bottom, _, _ = self.get_areas("fish")
+        shake_top = self.middle_top
         self.macro_running = True
         last_click_x = 0
         last_click_y = 0
@@ -6357,7 +6338,6 @@ class Api:
             except Exception:
                 pass
             casting_mode = self.vars["casting_mode"].lower()
-            shake_mode = self.vars["shake_mode"].lower()
             fishing_mode = self.vars["fishing_mode"].lower()
             logging_mode = self.vars["logging_mode"].lower()
             special_rod = self.vars["special_rod"].lower()
@@ -6386,14 +6366,13 @@ class Api:
             totem_delay = float(self.vars["totem_delay"])
             status_overlay = self.vars["status_overlay"]
             # 4. Screen Regions & Coordinates
-            shake_left, shake_top, shake_right, shake_bottom, shake_w, shake_h = self.get_areas("shake")
-            fish_left, fish_top, fish_right, fish_bottom, _, fish_height = self.get_areas("fish")
+            fish_left, fish_top, fish_right, fish_bottom, fish_width, fish_height = self.get_areas("fish")
             bellona_fish_left, bellona_fish_top, bellona_fish_right, bellona_fish_bottom, _, _ = self.get_areas("fish_1_bellona")
             friend_left_s, friend_top_s, friend_right_s, friend_bottom_s, _, _ = self.get_areas("friend")
             totem_left, totem_top, totem_right, totem_bottom, _, _ = self.get_areas("totem")
             sovereign_left, sovereign_top, sovereign_right, sovereign_bottom, sovereign_width, _ = self.get_areas("sovereign")
-            shake_x = shake_left + (shake_w // 2)
-            shake_y = shake_top + (shake_h // 2)
+            shake_x = fish_left + (fish_width // 2)
+            shake_y = self.middle_top + (fish_height // 2)
             detection_method = self.vars["detection_method"].lower()
             # 5. Features & Overlay Settings
             shake_failsafe = int(self.vars["shake_failsafe"])
@@ -6641,7 +6620,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 if delay_after_casting > 0.09:
                     time.sleep(delay_after_casting)
                 # Shake
-                self.status_overlay.set_main_status(f"Shaking ({shake_mode})")
+                self.status_overlay.set_main_status(f"Shaking")
                 self.scan_delay = min(float(self.vars["shake_scan_delay"]), 0.2)
                 attempts = 0
                 while attempts <= shake_failsafe:
@@ -6676,21 +6655,10 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     if self.macro_running == False:
                         break
 
-                    elif shake_mode == "navigation":
+                    else:
                         keyboard_controller.press(Key.enter)
                         time.sleep(0.01)
                         keyboard_controller.release(Key.enter)
-                    else:
-                        try:
-                            shake_click_x, shake_click_y = self._execute_shake_click(shake_mode)
-                            if shake_click_x == last_shake_click_x and shake_click_y == last_shake_click_y:
-                                attempts = attempts - 1
-                            last_shake_click_x, last_shake_click_y = shake_click_x, shake_click_y
-                        except UnboundLocalError:
-                            last_shake_click_x = 0
-                            last_shake_click_y = 0
-                            shake_click_x = 0
-                            shake_click_y = 0
                     attempts = attempts + 1
                     time.sleep(self.scan_delay)
                 # Minigame
@@ -6786,7 +6754,9 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             return
 
         mystic_mirror_slot = str(self.vars["mystic_mirror_slot"])
-        shake_left, shake_top, shake_right, shake_bottom, shake_width, shake_height = self.get_areas("shake")
+        shake_left, _, shake_right, shake_bottom, shake_width, _ = self.get_areas("fish")
+        shake_top = self.middle_top
+        shake_height = self.middle_height
         mirror_click_x = int(SCREEN_WIDTH * mirror_xr)
         # 0.59
         mirror_click_y = int(SCREEN_HEIGHT * mirror_yr)
@@ -6869,7 +6839,9 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
     
     def _execute_cast_perfect(self):
         # Areas
-        shake_left, shake_top, shake_right, shake_bottom, shake_width, shake_height = self.get_areas("shake")
+        shake_left, _, shake_right, shake_bottom, shake_width, _ = self.get_areas("fish")
+        shake_top = self.middle_top
+        shake_height = self.middle_height
         # Perfect Cast Settings
         fall_scan_timeout = float(self.vars["fall_scan_timeout"])
         self.scan_delay = float(self.vars["cast_scan_delay"])
@@ -7119,30 +7091,10 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         self.interruptible_sleep(cast_duration)
         self.release_mouse(False)
         return
-
-    def _execute_shake_click(self, shake_mode):
-        scale = get_scale_factor()
-        shake_left, shake_top, shake_right, shake_bottom, _, _ = self.get_areas("shake")
-        shake_color = self.vars["shake_color"]
-        shake_tolerance = self.vars["shake_tolerance"]
-        if dxcam is not None:
-            self.capture_frame = self.camera.get_latest_frame()
-        shake_img = self.capture_frame[shake_top:shake_bottom, shake_left:shake_right]
-        if shake_mode == "pixel":
-            shake_x, shake_y = self.pixel_search_all(shake_img, "shake_color", "shake_tolerance")
-        else:
-            shake_x, shake_y = self._find_circles(shake_img)
-        try:
-            shake_x_screen = int((shake_x / scale) + shake_left)
-            shake_y_screen = int((shake_y / scale) + shake_top)
-        except:
-            shake_x_screen = None
-            shake_y_screen = None
-        self._click_at(shake_x_screen, shake_y_screen)
-        return shake_x_screen, shake_y_screen
+    
     def _enter_minigame_tranquility(self):
         # Areas
-        shake_left, shake_top, shake_right, shake_bottom, shake_width, shake_height = self.get_areas("fish_tranquility")
+        shake_left, shake_top, shake_right, shake_bottom, shake_width, _ = self.get_areas("fish_tranquility")
         friend_left, friend_top, friend_right, friend_bottom, _, _ = self.get_areas("friend")
         # Minigame Variables
         lead_ms = float(self.vars.get("tranquility_lead", 45))
@@ -7154,6 +7106,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         self.ever_note_out_high = False
         last_capture_id = 0
         # Lane setup (relative to overlay / shake area)
+        shake_height = self.middle_height
         tranquility_area_ratio = shake_width / 350.0
         tranquility_big_gap = int(tranquility_area_ratio * 80)
         tranquility_small_gap = int(tranquility_area_ratio * 10)
@@ -7368,6 +7321,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         last_bar_size = 0
         last_bar_center = 0
         last_detection_source = 0
+        bar_size = 0
         while self.macro_running:
             # Check If Dxcam Is Available
             if dxcam is not None:
@@ -7483,7 +7437,9 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 self.release_mouse(mouse_state)
                 mouse_down = False
         # Areas
-        shake_left, shake_top, shake_right, shake_bottom, _, shake_height = self.get_areas("shake")
+        shake_left, _, shake_right, shake_bottom, shake_width, _ = self.get_areas("fish")
+        shake_top = self.middle_top
+        shake_height = self.middle_height
         fish_left, fish_top, fish_right, fish_bottom, fish_width, fish_height = self.get_areas("fish_1_bellona")
         fish_left2, fish_top, fish_right2, fish_bottom, fish_width2, fish_height2 = self.get_areas("fish_2_bellona")
         friend_left, friend_top, friend_right, friend_bottom, _, _ = self.get_areas("friend")
@@ -8236,234 +8192,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             last_capture_id = self.capture_id
             time.sleep(self.scan_delay)
 
-    def _enter_minigame_yolo(self):
-        # Helper Functions
-        mouse_down = False
-        def hold_mouse(mouse_state=False):
-            "Hold mouse. False for left click, True for right click."
-            nonlocal mouse_down
-            if not mouse_down:
-                self.hold_mouse(mouse_state)
-                mouse_down = True
-        def release_mouse(mouse_state=False):
-            "Release mouse. False for left click, True for right click."
-            nonlocal mouse_down
-            if mouse_down:
-                self.release_mouse(mouse_state)
-                mouse_down = False
-        # Areas
-        shake_left, shake_top, shake_right, shake_bottom, _, shake_height = self.get_areas("shake")
-        fish_left, fish_top, fish_right, fish_bottom, fish_width, fish_height = self.get_areas("fish")
-        friend_left, friend_top, friend_right, friend_bottom, _, _ = self.get_areas("friend")
-        noiseform_left, noiseform_top, noiseform_right, noiseform_bottom, noiseform_width, noiseform_height = self.get_areas("noiseform")
-        # Area Calculations
-        note_height = fish_bottom - shake_top
-        shake_x = int((shake_left + shake_right) / 2)
-        shake_y = int((shake_top + shake_bottom) / 2)
-        fish_center_x_relative = fish_width / 2
-        fish_center_y = int((fish_top + fish_bottom) / 2)
-        fish_overlay = self.vars["fish_overlay"]
-        if fish_overlay == True:
-            # Position The Overlay Just Above Or Below The Fish Bar So It Does
-            # Not Cover The Actual Minigame.  Show() Expects (Left, Top, Width,
-            # Height) In Physical Pixels — Not Right/Bottom.
-            if fish_center_y > HALF_HEIGHT:
-                fish_top_overlay = fish_top + fish_height + fish_height
-            else:
-                fish_top_overlay = fish_top - fish_height - fish_height
-            overlay_width = fish_right - fish_left
-            overlay_height = int(fish_height / 1.5)
-            self.fish_overlay.resize(fish_left, fish_top_overlay, overlay_width, overlay_height)
-        # Minigame Settings
-        scale = get_scale_factor()
-        equipment_bag_slot = str(self.vars["equipment_bag_slot"])
-        bag_spam = self.vars["bag_spam"]
-        lock_cursor = self.vars["lock_cursor"]
-        fishing_mode = self.vars["fishing_mode"].lower()
-        special_rod = self.vars["special_rod"].lower()
-        restart_method = self.vars["restart_method"]
-        bar_ratio_from_side = float(self.vars["bar_ratio_from_side"])
-        restart_delay = float(self.vars["restart_delay"])
-        self.scan_delay = float(self.vars["minigame_scan_delay"])
-        controller_mode = self.vars["controller_mode"].lower()
-        speed_alpha = float(self.vars.get("speed_alpha", 0.7))
-        kp = max(abs(float(self.vars["kp"])), 0.01)
-        kd = max(abs(float(self.vars["kd"])), 0.01)
-        stopping_distance = max(abs(float(self.vars["stopping_distance"])), 0.01)
-        velocity_smoothing = min(max(abs(float(self.vars["velocity_smoothing"])), 0.01), 1.0)
-        # State Flags & Timers
-        is_initial_run = True
-        last_capture_id = 0
-        gate1_timeout = float(self.vars.get("gate1_timeout", 5.0))
-        conf_threshold = float(self.vars.get("model_confidence", 0.75))
-        # Comet controller memory (must be initialized before the loop —
-        # Python treats these as local because they are assigned later)
-        hold_state = False
-        prev_time = None
-        prev_bar_center = None
-        bar_velocity = 0.0
-        initial_target_gap = None
-        last_fish_left_x = None
-        last_fish_right_x = None
-        last_left_x = None
-        last_right_x = None
-        last_error = None
-        last_target_x = None
-        time.sleep(0.1)
-        # Loop
-        while self.macro_running:
-            current_time = time.perf_counter()
-            # Check If Dxcam Is Available
-            if dxcam is not None:
-                self.capture_frame = self.camera.get_latest_frame()
-                self.capture_id = last_capture_id + 1
-            # Get Image From Self.Capture_Frame
-            if self.capture_id == last_capture_id:
-                time.sleep(self.scan_delay)
-                continue
-
-            elif self.capture_frame is None:
-                time.sleep(self.scan_delay)
-                continue
-
-            else:
-                fish_img = self.capture_frame[fish_top:fish_bottom, fish_left:fish_right]
-                friend_img = self.capture_frame[friend_top:friend_bottom, friend_left:friend_right]
-            # Fish Detection
-            loop_start = time.time()
-            results = self.yolo_model.predict(fish_img, conf=conf_threshold, verbose=False)
-            
-            icon_center_x = None
-            bar_center_x = None
-            bar_left_x = None
-            bar_right_x = None
-            still_exists = False
-            
-            if len(results) > 0 and len(results[0].boxes) > 0:
-                for box in results[0].boxes:
-                    cls_id = int(box.cls[0])
-                    class_name = results[0].names[cls_id]
-                    
-                    if class_name.lower() in ["icon", "bar"]:
-                        still_exists = True
-                        x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
-                        
-                        if class_name.lower() == "icon":
-                            icon_center_x = int((x1 + x2) / 2)
-                        elif class_name.lower() == "bar":
-                            bar_left_x = int(x1)
-                            bar_right_x = int(x2)
-                            bar_center_x = (bar_left_x + bar_right_x) // 2
-            
-            # Draw debug arrows
-            self.fish_overlay.clear()
-            if fish_overlay == True and still_exists:
-                if bar_left_x is not None and bar_right_x is not None:
-                    self.fish_overlay.draw(bar_left_x, overlay_height*0.15, bar_right_x, overlay_height*0.85, "green")
-                if icon_center_x is not None:
-                    self.fish_overlay.draw(icon_center_x, overlay_height*0.15, icon_center_x + 10, overlay_height*0.85, "red")
-            
-            # Check if minigame ended - both icon AND bar must be gone
-            if icon_center_x is None and bar_center_x is None:
-                self.interruptible_sleep(restart_delay)
-                release_mouse()
-                break
-            
-            # Comet-style controller: stability + edge + PD
-            if icon_center_x is not None and bar_center_x is not None:
-                current_time = time.time()
-
-                # Smoothed bar velocity (pixels/sec) for PD control
-                if prev_time is not None and prev_bar_center is not None:
-                    dt = current_time - prev_time
-                    if dt > 0:
-                        raw_bar_velocity = (bar_center_x - prev_bar_center) / dt
-                        # velocity smoothing using speed_alpha
-                        bar_velocity = speed_alpha * raw_bar_velocity + (1 - speed_alpha) * bar_velocity
-
-                prev_time = current_time
-                prev_bar_center = bar_center_x
-
-                error = icon_center_x - bar_center_x
-                elapsed = current_time - loop_start
-                width = fish_width
-
-                # Compute left/right target (approximate from center; gap memory helps when available)
-                target_middle_x = icon_center_x
-                # Use detected bar edges directly
-                left_x = bar_left_x if bar_left_x is not None else (bar_center_x - 1)
-                right_x = bar_right_x if bar_right_x is not None else (bar_center_x + 1)
-                bar_middle_x = (left_x + right_x) / 2.0
-
-                # Initialize target gap on first valid frame
-                if initial_target_gap is None and bar_left_x is not None and bar_right_x is not None:
-                    initial_target_gap = abs(right_x - left_x)
-                    last_fish_left_x = target_middle_x - initial_target_gap / 2.0
-                    last_fish_right_x = target_middle_x + initial_target_gap / 2.0
-                    last_left_x = left_x
-                    last_right_x = right_x
-
-                # Edge detection using bar_ratio
-                current_bar_width = abs(right_x - left_x)
-                edge_threshold = current_bar_width * bar_ratio_from_side if current_bar_width > 0 else width * 0.5 * bar_ratio_from_side
-                target_at_left_edge = target_middle_x < edge_threshold
-                target_at_right_edge = target_middle_x > (width - edge_threshold)
-                target_at_edge = target_at_left_edge or target_at_right_edge
-
-                # Comet logic
-                if target_at_edge:
-                    if target_at_left_edge:
-                        should_hold = False
-                    elif target_at_right_edge:
-                        should_hold = True
-                else:
-                    # PD control with asymmetric damping
-                    # P term
-                    p_term = kp * error
-                    # D term (bar velocity already computed; use asymmetric damping)
-                    error_magnitude_decreasing = (last_error is not None) and (abs(error) < abs(last_error))
-                    bar_moving_toward_target = (bar_velocity > 0 and error > 0) or (bar_velocity < 0 and error < 0)
-                    if error_magnitude_decreasing and bar_moving_toward_target:
-                        damping_multiplier = 5.0
-                    else:
-                        damping_multiplier = 0.2
-                    d_term = -kd * damping_multiplier * bar_velocity
-
-                    control_signal = max(-1, min(1, p_term + d_term))
-                    if left_x <= icon_center_x <= right_x:
-                        should_hold = control_signal > 0
-                    else:
-                        should_hold = error > 0
-
-                    # Update PD memory
-                    last_error = error
-                    last_target_x = target_middle_x
-                    last_left_x = left_x
-                    last_right_x = right_x
-
-                # Execute mouse control only on state change
-                desired_hold = should_hold
-                if desired_hold != hold_state:
-                    if desired_hold:
-                        hold_mouse()
-                        action = "HOLD"
-                    else:
-                        release_mouse()
-                        action = "REL "
-                    hold_state = desired_hold
-                else:
-                    action = "HOLD" if hold_state else "REL "
-
-                # Print status
-                self.status_overlay.set_status(F"Solar Fishing V{APP_VERSION}", f"Playing Bar Minigame {elapsed}", (f"KP KD: ", f"{kp*error} {-kd*bar_velocity}"), 
-                                               ("BarVel: ", bar_velocity), ("", ""), ("", ""))
-                # print(
-                #     f"[GATE3 COMET {elapsed:.3f}s] {action} | Bar: {bar_center_x:4d}px | Icon: {icon_center_x:4d}px | "
-                #     f"Err: {error:+5.1f}px | BarVel: {bar_velocity:+6.1f} | P: {kp*error:+6.2f} | D: {-kd*bar_velocity:+6.2f}"
-                #)
-            # If one is missing, just continue without mouse actions
-            last_capture_id = self.capture_id
-
     def _enter_minigame(self):
         # Helper Functions
         mouse_down = False
@@ -8480,14 +8208,14 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 self.release_mouse(mouse_state)
                 mouse_down = False
         # Areas
-        shake_left, shake_top, shake_right, shake_bottom, _, shake_height = self.get_areas("shake")
         fish_left, fish_top, fish_right, fish_bottom, fish_width, fish_height = self.get_areas("fish")
         friend_left, friend_top, friend_right, friend_bottom, _, _ = self.get_areas("friend")
         noiseform_left, noiseform_top, noiseform_right, noiseform_bottom, noiseform_width, noiseform_height = self.get_areas("noiseform")
         # Area Calculations
+        shake_top = self.middle_top
         note_height = fish_bottom - shake_top
-        shake_x = int((shake_left + shake_right) / 2)
-        shake_y = int((shake_top + shake_bottom) / 2)
+        shake_x = int((fish_left + fish_right) / 2)
+        shake_y = int((shake_top + fish_bottom) / 2)
         fish_center_x_relative = fish_width / 2
         fish_center_y = int((fish_top + fish_bottom) / 2)
         fish_overlay = self.vars["fish_overlay"]
@@ -8513,7 +8241,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         bar_ratio_from_side = float(self.vars["bar_ratio_from_side"])
         restart_delay = float(self.vars["restart_delay"])
         self.scan_delay = float(self.vars["minigame_scan_delay"])
-        controller_mode = self.vars["controller_mode"].lower()
         kp = max(abs(float(self.vars["kp"])), 0.01)
         kd = max(abs(float(self.vars["kd"])), 0.01)
         stopping_distance = max(abs(float(self.vars["stopping_distance"])), 0.01)
@@ -8968,122 +8695,73 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             elif (fish_x > right_boundary):
                 control_signal = 30
             else:
-                if controller_mode == "default":
-                    # Normal: Traditional Pd Controller
-                    if is_initial_run == True:
-                        control_signal = 0
-                        last_error = error
+                # Predictive: Predictive Controller With Linear Stopping Distance And Counter-thrust
+                # Init Failsafe
+                if color_check_bar_velocity is None:
+                    color_check_bar_velocity = 0.0
+                if color_check_target_velocity is None:
+                    color_check_target_velocity = 0.0
+                # Missing Data Failsafe
+                if fish_x is None or bar_center is None:
+                    control_signal = -30
+                # Calculate Velocities
+                if last_bar_center is not None and last_fish_x is not None:
+                    if time_delta > 0:
+                        raw_bar_velocity = (bar_center - last_bar_center) / time_delta
+                        # If The Center Is Unchanged But The Overlay Edges Moved
+                        # (Resize / One-Edge Fill), Use Average Edge Velocity.
+                        if (
+                            raw_bar_velocity == 0
+                            and last_left_x is not None
+                            and last_right_x is not None
+                            and left_x is not None
+                            and right_x is not None
+                        ):
+                            edge_velocity = (
+                                (left_x - last_left_x) + (right_x - last_right_x)
+                            ) / (2.0 * time_delta)
+                            if edge_velocity != 0:
+                                raw_bar_velocity = edge_velocity
+                        raw_target_velocity = (fish_x - last_fish_x) / time_delta
+                        color_check_bar_velocity = (velocity_smoothing * raw_bar_velocity + 
+                                                    (1 - velocity_smoothing) * color_check_bar_velocity)
+                        color_check_target_velocity = (velocity_smoothing * raw_target_velocity + 
+                                                        (1 - velocity_smoothing) * color_check_target_velocity)
+                # Calculate Error And Relative Velocity First
+                try:
+                    relative_velocity = float(color_check_bar_velocity - color_check_target_velocity)
+                except:
+                    color_check_bar_velocity = 0
+                    color_check_target_velocity = 0
+                    control_signal = -30
+                # Nan Guard After Variables Are Defined
+                if not np.isfinite(relative_velocity):
+                    control_signal = -30
+                # Calculate Stopping Distance Based On Relative Velocity
+                stopping_distance2 = abs(relative_velocity) * stopping_distance
+                if left_x <= fish_x <= right_x:
+                    # On-bar: Use Stopping-distance / Counter-thrust Logic
+                    if error > stopping_distance2:
+                        # Bar Is Left Of Fish Beyond Stopping Distance → Hold To Move Right
+                        self.status_overlay.set_line(3, "Tracking:", "> (Chase)")
+                        control_signal = 30
+                    elif error < -stopping_distance2:
+                        # Bar Is Right Of Fish Beyond Stopping Distance → Release To Move Left
+                        self.status_overlay.set_line(3, "Tracking:", "< (Chase)")
+                        control_signal = -30
                     else:
-                        p_term_multiplier = time_delta / self.scan_delay
-                        p_term = int(error / p_term_multiplier) * kp
-                        d_term = ((error - last_error) / time_delta) * kd
-                        # Tracking Override: If notes are detected use simple tracking
-                        if special_rod != "none" and not left_x <= fish_x <= right_x:
-                            control_signal = p_term + max(-100, min(d_term * pinion_kd_multiplier, 100))
-                        else:
-                            control_signal = p_term + d_term
-                        last_error = error
-                elif controller_mode == "steady":
-                    # ASYMMETRIC DAMPING CONTROL
-                    # Strong braking when approaching target (prevents overshoot)
-                    # Weak damping when chasing target (allows fast catch-up)
-                    if is_initial_run == True:
-                        control_signal = 0
-                        last_error = error
-                    else:
-                        p_term_multiplier = time_delta / self.scan_delay
-                        p_term = int(error / p_term_multiplier) * kp
-                        bar_velocity = bar_center - last_bar_center
-                        error_magnitude_decreasing = abs(error) < abs(last_error)
-                        bar_moving_toward_target = (bar_velocity > 0 and error > 0) or (bar_velocity < 0 and error < 0)
-                        if error_magnitude_decreasing and bar_moving_toward_target:
-                            # APPROACHING TARGET - Very strong damping to prevent overshoot (5x)
-                            steady_kd_multiplier = 5.0
-                        else:
-                            # CHASING TARGET - Minimal damping to allow fast movement (0.2x)
-                            steady_kd_multiplier = 0.2
-                        # Tracking Override: If notes are detected the KD multiplier 
-                        # is calculated based on error
-                        if special_rod == "pinion":
-                            pinion_error = min(300, abs(error))
-                            pinion_error_ratio = abs(pinion_error - 300) / 60
-                            if pinion_error_ratio < 0.5:
-                                steady_kd_multiplier = 0
-                            else:
-                                steady_kd_multiplier = pinion_error_ratio
-                        d_term = ((error - last_error) / time_delta) * kd * steady_kd_multiplier
-                        control_signal = p_term + d_term
-                        last_error = error
-                elif controller_mode == "predictive":
-                    # Predictive: Predictive Controller With Linear Stopping Distance And Counter-thrust
-                    # Init Failsafe
-                    if color_check_bar_velocity is None:
-                        color_check_bar_velocity = 0.0
-                    if color_check_target_velocity is None:
-                        color_check_target_velocity = 0.0
-                    # Missing Data Failsafe
-                    if fish_x is None or bar_center is None:
-                        control_signal = -30
-                    # Calculate Velocities
-                    if last_bar_center is not None and last_fish_x is not None:
-                        if time_delta > 0:
-                            raw_bar_velocity = (bar_center - last_bar_center) / time_delta
-                            # If The Center Is Unchanged But The Overlay Edges Moved
-                            # (Resize / One-Edge Fill), Use Average Edge Velocity.
-                            if (
-                                raw_bar_velocity == 0
-                                and last_left_x is not None
-                                and last_right_x is not None
-                                and left_x is not None
-                                and right_x is not None
-                            ):
-                                edge_velocity = (
-                                    (left_x - last_left_x) + (right_x - last_right_x)
-                                ) / (2.0 * time_delta)
-                                if edge_velocity != 0:
-                                    raw_bar_velocity = edge_velocity
-                            raw_target_velocity = (fish_x - last_fish_x) / time_delta
-                            color_check_bar_velocity = (velocity_smoothing * raw_bar_velocity + 
-                                                        (1 - velocity_smoothing) * color_check_bar_velocity)
-                            color_check_target_velocity = (velocity_smoothing * raw_target_velocity + 
-                                                            (1 - velocity_smoothing) * color_check_target_velocity)
-                    # Calculate Error And Relative Velocity First
-                    try:
-                        relative_velocity = float(color_check_bar_velocity - color_check_target_velocity)
-                    except:
-                        color_check_bar_velocity = 0
-                        color_check_target_velocity = 0
-                        control_signal = -30
-                    # Nan Guard After Variables Are Defined
-                    if not np.isfinite(relative_velocity):
-                        control_signal = -30
-                    # Calculate Stopping Distance Based On Relative Velocity
-                    stopping_distance2 = abs(relative_velocity) * stopping_distance
-                    if left_x <= fish_x <= right_x:
-                        # On-bar: Use Stopping-distance / Counter-thrust Logic
-                        if error > stopping_distance2:
-                            # Bar Is Left Of Fish Beyond Stopping Distance → Hold To Move Right
-                            self.status_overlay.set_line(3, "Tracking:", "> (Chase)")
-                            control_signal = 30
-                        elif error < -stopping_distance2:
-                            # Bar Is Right Of Fish Beyond Stopping Distance → Release To Move Left
-                            self.status_overlay.set_line(3, "Tracking:", "< (Chase)")
+                        # Within Stopping Distance — Counter-thrust Based On Relative Velocity
+                        if relative_velocity > 0:
+                            # Bar Moving Right Relative To Fish → Release (Apply Left Thrust)
+                            self.status_overlay.set_line(3, "Tracking:", "< (Relative)")
                             control_signal = -30
                         else:
-                            # Within Stopping Distance — Counter-thrust Based On Relative Velocity
-                            if relative_velocity > 0:
-                                # Bar Moving Right Relative To Fish → Release (Apply Left Thrust)
-                                self.status_overlay.set_line(3, "Tracking:", "< (Relative)")
-                                control_signal = -30
-                            else:
-                                # Bar Moving Left Relative To Fish → Hold (Apply Right Thrust)
-                                self.status_overlay.set_line(3, "Tracking:", "> (Relative)")
-                                control_signal = 30
-                    else:
-                        control_signal = kp * error + kd * relative_velocity
-                        self.status_overlay.set_line(3, "Tracking:", "> (PD)" if control_signal > 0 else "< (PD)")
+                            # Bar Moving Left Relative To Fish → Hold (Apply Right Thrust)
+                            self.status_overlay.set_line(3, "Tracking:", "> (Relative)")
+                            control_signal = 30
                 else:
-                    control_signal = error
+                    control_signal = kp * error + kd * relative_velocity
+                    self.status_overlay.set_line(3, "Tracking:", "> (PD)" if control_signal > 0 else "< (PD)")
             # Mouse State
             if control_signal > 0:
                 hold_mouse()

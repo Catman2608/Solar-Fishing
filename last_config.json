@@ -1,12 +1,6 @@
 {
-    "last_config": "Random Rod",
+    "last_config": "Default",
     "bar_areas": {
-        "shake": {
-            "x": 0.10409999999999998,
-            "y": 0.12514556962025314,
-            "width": 0.7911791666666664,
-            "height": 0.6322097211328449
-        },
         "fish": {
             "x": 0.29854517195767205,
             "y": 0.8394356292711963,
@@ -48,9 +42,9 @@
         "enchantment": null,
         "angler_quest": null
     },
-    "start_key": "F5",
-    "area_selector_key": "F6",
-    "stop_key": "F7",
+    "start_key": "f5",
+    "area_selector_key": "f6",
+    "stop_key": "f7",
     "screenshot_key": "f8",
     "tos_accepted": false,
     "roblox_bounds_cache": {

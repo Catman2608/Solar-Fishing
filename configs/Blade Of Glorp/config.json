@@ -31,8 +31,8 @@
     "perfect_cast_timing_1500": "0",
     "perfect_cast_timing_1600": "0",
     "perfect_cast_timing_1600_plus": "0",
-    "shake_color_count": "1",
-    "shake_color": "#FFFFFF",
+    
+    
     "shake_tolerance": "5",
     "shake_scan_delay": "0.07",
     "shake_failsafe": "120",
@@ -138,9 +138,9 @@
     "special_rod": "default",
     "casting_mode": "default",
     "perfect_cast_method": "velocity",
-    "shake_mode": "pixel",
+    
     "fishing_mode": "line",
-    "controller_mode": "predictive",
+    
     "logging_mode": "Screenshot",
     "target_time": "Day",
     "auto_reconnect": "Modern",

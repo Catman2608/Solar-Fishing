@@ -491,7 +491,6 @@ function applySettings(settings, replace) {
     updateColorPreviews();
     updateAccentColor();
     if (typeof updateCastingMode === "function") updateCastingMode();
-    if (typeof updateShakeMode === "function") updateShakeMode();
     if (typeof updateFishingVisibility === "function") updateFishingVisibility();
     if (typeof updateSpecialRods === "function") updateSpecialRods();
     if (typeof updateOtherAutomation === "function") updateOtherAutomation();
@@ -755,12 +754,6 @@ function updateFriendAreaVisibility() {
     // Also hide the count input's parent section if needed, but container is enough
 }
 
-function updateShakeMode() {
-    const mode = (document.getElementById("shake_mode") || {}).value || "pixel";
-    const panel = document.getElementById("shake-color-options");
-    if (panel) panel.hidden = mode !== "pixel";
-}
-
 function updateFishingVisibility() {
     const fishingMode = (document.getElementById("fishing_mode") || {}).value || "color";
     const profile = (document.getElementById("special_rod") || {}).value || "default";
@@ -837,7 +830,6 @@ document.addEventListener("DOMContentLoaded", () => {
     applySettings(fillBlankSettings({}));
     updateAccentColor();
     updateCastingMode();
-    updateShakeMode();
     updateFishingVisibility();
     updateSpecialRods();
     updateOtherAutomation();
@@ -1003,15 +995,6 @@ const COLOR_GROUPS = {
         countId: "white_cast_color_count",
         defaultColor: "#d4d3ca",
         defaultTolerance: "20"
-    },
-    shake: {
-        label: "Shake",
-        baseColorId: "shake_color",
-        baseTolId: "shake_tolerance",
-        containerId: "shake-colors-container",
-        countId: "shake_color_count",
-        defaultColor: "#FFFFFF",
-        defaultTolerance: "5"
     },
     sovereign_recharge: {
         label: "Sovereign Recharge",

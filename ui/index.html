@@ -471,44 +471,6 @@
             </div>
 
             <div id="shake" class="tab-content">
-                <div class="dropdown">
-                    <label for="shake_mode">Shake Mode:</label>
-                    <select name="shake_mode" id="shake_mode" onchange="updateShakeMode()">
-                        <option value="pixel">Pixel</option>
-                        <option value="circle">Circle</option>
-                        <option value="navigation">Navigation</option>
-                    </select>
-                </div>
-                <section class="panel open" id="shake-color-options">
-                    <div class="panel-header">
-                        <h2>Color Options</h2>
-                        <p class="description">Adjust colors used for the interface and detection.</p>
-                        <button class="panel-toggle" type="button" aria-label="Toggle section"></button>
-                    </div>
-                    <div class="panel-body">
-                        <input type="text" id="shake_color_count" style="display: none;" value="1">
-                        <div id="shake-colors-container">
-                            <div class="color-option" data-index="1">
-                                <p>Shake</p>
-                                <input id="shake_color" class="color-stripe" type="text" placeholder="#FFFFFF" spellcheck="false">
-                                <p>Tolerance</p>
-                                <input id="shake_tolerance" class="tolerance-input" type="text" placeholder="5">
-                                <button class="color-icon-btn" type="button" onclick="pickColor('shake_color')" title="Pick color" aria-label="Pick color">
-                                    <svg class="icon" aria-hidden="true"><use href="#i-picker"></use></svg>
-                                </button>
-                                <button class="color-icon-btn" type="button" onclick="resetColor('shake_color')" title="Reset color" aria-label="Reset color">
-                                    <svg class="icon" aria-hidden="true"><use href="#i-reset"></use></svg>
-                                </button>
-                                <button class="color-icon-btn add-color-btn" type="button" onclick="addColor('shake_color')" title="Add color" aria-label="Add color">
-                                    <svg class="icon" aria-hidden="true"><use href="#i-add"></use></svg>
-                                </button>
-                                <button class="color-icon-btn" type="button" onclick="removeColor('shake_color')" title="Remove color" aria-label="Remove color">
-                                    <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </section>
                 <section class="panel open">
                     <div class="panel-header">
                         <h2>Shaking</h2>
@@ -543,14 +505,6 @@
                         <option value="color">Color</option>
                         <option value="line">Line</option>
                         <option value="yolo">YOLO</option>
-                    </select>
-                </div>
-                <div class="dropdown">
-                    <label for="controller_mode">Controller Mode:</label>
-                    <select name="controller_mode" id="controller_mode">
-                    <option value="default">Normal</option>
-                    <option value="steady">Steady</option>
-                    <option value="predictive">Predictive</option>
                     </select>
                 </div>
                 <button class="action-button" type="button" onclick="downloadYOLOModels()">Download YOLO models</button>
@@ -773,20 +727,20 @@
                             <input class="slider-value" id="bar_ratio_from_side" type="text" inputmode="decimal" value="0.5" placeholder="0.5" data-slider="bar_ratio_from_side_slider">
                         </div>
                         <div class="text">
-                            <label>KP (Proportional)</label>
-                            <input id=kp type="text" placeholder="0.6">
-                        </div>
-                        <div class="text">
-                            <label>KD (Derivative)</label>
-                            <input id=kd type="text" placeholder="0.6">
-                        </div>
-                        <div class="text">
                             <label>Stopping Distance</label>
                             <input id=stopping_distance type="text" placeholder="2">
                         </div>
                         <div class="text">
                             <label>Velocity Smoothing</label>
                             <input id=velocity_smoothing type="text" placeholder="0.95">
+                        </div>
+                        <div class="text">
+                            <label>KP (Proportional)</label>
+                            <input id=kp type="text" placeholder="0.6">
+                        </div>
+                        <div class="text">
+                            <label>KD (Derivative)</label>
+                            <input id=kd type="text" placeholder="0.2">
                         </div>
                     </div>
                 </section>
@@ -1100,12 +1054,15 @@
                                 <span class="slider"></span>
                             </label>
                         </div>
-                        <div class="text">
-                            <label>Click Position (Screen Ratio seperated by)</label>
+                        <div class="text point-select-row">
+                            <label>Minigame Click Position</label>
+                            <button onclick="selectRatio(minigame_click_position)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
+                                <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
+                            </button>
                             <input id="minigame_click_position" type="text" placeholder="0.5, 0.5">
                         </div>
                         <div class="text">
-                            <label>Click Amounts</label>
+                            <label>Minigame Click Amounts</label>
                             <input id="minigame_click_amounts" type="text" placeholder="2">
                         </div>
                         <div class="dropdown">
