@@ -65,7 +65,7 @@ except (ImportError, OSError):
 # All Platforms
 keyboard_controller = KeyboardController()
 mouse_controller = MouseController()
-APP_VERSION = "2026.12.1"
+APP_VERSION = "2026.12.3"
 BETA_VERSION = 1
 DEVELOPER = "Catman2608"
 
@@ -355,6 +355,7 @@ elif sys.platform == "darwin":
             SCStreamOutputTypeScreen,
         )
         from Foundation import NSDate, NSObject
+        from Foundation import NSRunLoop
         import objc
         _SCK_AVAILABLE = True
         # PyObjC exposes the enum as a NewType. Cases are module constants
@@ -1130,6 +1131,11 @@ AREA_CONFIG = {
         "label": "Chat Box",
         "default": {"x": 0.0030, "y": 0.0683, "width": 0.2536, "height": 0.3323},
     },
+    "backpack": {
+        "color": "#007cb5",
+        "label": "Backpack Box",
+        "default": {"x": 0.3842, "y": 0.8256, "width": 0.2316, "height": 0.1276},
+    },
     "treasure_appraisal": {
         "color": "#df0000",
         "label": "Treasure Appraisal Box (Grid)",
@@ -1473,6 +1479,8 @@ class AreaSelector:
             visible_areas.append("enchantment")
         elif automation_mode == "angler":
             visible_areas.append("angler_quest")
+        if automation_mode == "angler" or data["sovereign_recharge"] == True:
+            visible_areas.append("backpack")
         for name in AREA_ORDER:
             area_data = (areas_dict or {}).get(name)
             if not isinstance(area_data, dict):
@@ -3836,43 +3844,120 @@ class Api:
         self.set_status(f"Took a screenshot of {', '.join(saved)}")
     def _enumerate_windows(self):
         """Cross-platform window list (similar to SolarAutomateV3.refresh_windows).
-        Returns a list of dicts with keys: title, exe, left, top, width, height.
+        Returns a list of dicts with keys: title, exe, hwnd, left, top, width, height.
         """
         windows = []
         if sys.platform == "win32":
-            if gw is None:
-                return windows
-
+            # Pure ctypes EnumWindows path.
+            # Avoids pygetwindow which breaks on Python 3.13+/3.14 with:
+            # ctypes.ArgumentError: expected LP_RECT instance instead of pointer to RECT
             user32 = ctypes.windll.user32
             kernel32 = ctypes.windll.kernel32
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            for window in gw.getAllWindows():
-                title = window.title or ""
-                hwnd = getattr(window, "_hWnd", None) or getattr(window, "_hwnd", None)
-                exe = ""
-                if hwnd:
+
+            class RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+
+            # Explicit argtypes so byref(RECT) is accepted as LP_RECT
+            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
+            user32.GetWindowRect.restype = wintypes.BOOL
+            user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+            user32.GetWindowTextLengthW.restype = ctypes.c_int
+            user32.GetWindowTextW.argtypes = [wintypes.HWND, ctypes.c_wchar_p, ctypes.c_int]
+            user32.GetWindowTextW.restype = ctypes.c_int
+            user32.IsWindowVisible.argtypes = [wintypes.HWND]
+            user32.IsWindowVisible.restype = wintypes.BOOL
+            user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, ctypes.c_wchar_p, ctypes.POINTER(wintypes.DWORD)
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+
+            collected = []
+
+            def _enum_callback(hwnd, lparam):
+                try:
+                    if not user32.IsWindowVisible(hwnd):
+                        return True
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    title = ""
+                    if length > 0:
+                        buf = ctypes.create_unicode_buffer(length + 1)
+                        user32.GetWindowTextW(hwnd, buf, length + 1)
+                        title = buf.value or ""
+                    rect = RECT()
+                    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                        return True
+                    left = int(rect.left)
+                    top = int(rect.top)
+                    width = int(rect.right - rect.left)
+                    height = int(rect.bottom - rect.top)
+                    # Skip empty/tiny windows early
+                    if width < 1 or height < 1:
+                        return True
+
+                    exe = ""
                     try:
                         pid = wintypes.DWORD()
                         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
-                        if handle:
-                            try:
-                                size = wintypes.DWORD(260)
-                                buf = ctypes.create_unicode_buffer(size.value)
-                                if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
-                                    exe = os.path.basename(buf.value) or ""
-                            finally:
-                                kernel32.CloseHandle(handle)
+                        if pid.value:
+                            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+                            if handle:
+                                try:
+                                    size = wintypes.DWORD(260)
+                                    buf = ctypes.create_unicode_buffer(size.value)
+                                    if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                                        exe = os.path.basename(buf.value) or ""
+                                finally:
+                                    kernel32.CloseHandle(handle)
                     except Exception:
                         exe = ""
-                windows.append({ "title": title, "exe": exe, "left": int(getattr(window, "left", 0) or 0), "top": int(getattr(window, "top", 0) or 0), "width": int(getattr(window, "width", 0) or 0), "height": int(getattr(window, "height", 0) or 0), })
+
+                    collected.append({
+                        "title": title,
+                        "exe": exe,
+                        "hwnd": int(hwnd),
+                        "left": left,
+                        "top": top,
+                        "width": width,
+                        "height": height,
+                    })
+                except Exception:
+                    pass
+                return True
+
+            WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            user32.EnumWindows(WNDENUMPROC(_enum_callback), 0)
+            windows.extend(collected)
         elif sys.platform == "darwin":
-            window_list = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+            window_list = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly,
+                Quartz.kCGNullWindowID,
+            )
             for window in window_list or []:
                 owner = window.get(Quartz.kCGWindowOwnerName, "") or ""
                 title = window.get(Quartz.kCGWindowName, "") or ""
                 bounds = window.get(Quartz.kCGWindowBounds, {}) or {}
-                windows.append({ "title": title, "exe": owner, "left": int(bounds.get("X", 0) or 0), "top": int(bounds.get("Y", 0) or 0), "width": int(bounds.get("Width", 0) or 0), "height": int(bounds.get("Height", 0) or 0), })
+                hwnd = window.get(Quartz.kCGWindowNumber, 0) or 0
+                windows.append({
+                    "title": title,
+                    "exe": owner,
+                    "hwnd": int(hwnd) if hwnd else 0,
+                    "left": int(bounds.get("X", 0) or 0),
+                    "top": int(bounds.get("Y", 0) or 0),
+                    "width": int(bounds.get("Width", 0) or 0),
+                    "height": int(bounds.get("Height", 0) or 0),
+                })
         elif sys.platform.startswith("linux"):
             try:
                 disp = _get_xdisplay()
@@ -3928,7 +4013,15 @@ class Api:
                         except Exception:
                             pass
 
-                        windows.append({ "title": title or "", "exe": exe, "left": int(left or 0), "top": int(top or 0), "width": int(width or 0), "height": int(height or 0), })
+                        windows.append({
+                            "title": title or "",
+                            "exe": exe,
+                            "hwnd": int(win_id),
+                            "left": int(left or 0),
+                            "top": int(top or 0),
+                            "width": int(width or 0),
+                            "height": int(height or 0),
+                        })
             except Exception:
                 pass
 
@@ -3988,6 +4081,100 @@ class Api:
             }
         self.set_status(f"Detected Roblox window coordinates at {left}, {top}, {width}, {height}")
         return {"left": left, "top": top, "width": width, "height": height}
+
+    def activate_roblox(self):
+        """Bring the Roblox window to the foreground.
+        Uses the same window-matching and platform activation approach as
+        SolarAutomate.cmd_winactivate (see SolarAutomate.py ~4427-4741).
+        """
+        name = "roblox"
+        candidates = []
+        try:
+            for info in self._enumerate_windows():
+                title = (info.get("title") or "").lower()
+                exe = (info.get("exe") or "").lower()
+                if name in title or name in exe:
+                    # Skip tiny / empty windows
+                    if info.get("width", 0) < 50 or info.get("height", 0) < 50:
+                        continue
+                    candidates.append(info)
+        except Exception:
+            candidates = []
+
+        if not candidates:
+            self.set_status("Roblox window not found")
+            return False
+
+        # Prefer windows whose title contains the name, then largest area
+        def score(info):
+            title = (info.get("title") or "").lower()
+            area = (info.get("width") or 0) * (info.get("height") or 0)
+            title_hit = 1 if name in title else 0
+            return (title_hit, area)
+
+        info = max(candidates, key=score)
+
+        try:
+            if sys.platform == "win32":
+                user32 = ctypes.windll.user32
+                hwnd = info.get("hwnd") or 0
+                if not hwnd:
+                    self.set_status("Roblox window handle not available")
+                    return False
+                # Restore if minimized (SW_RESTORE = 9)
+                if user32.IsIconic(hwnd):
+                    user32.ShowWindow(hwnd, 9)
+                user32.SetForegroundWindow(hwnd)
+                self.set_status("Activated Roblox window")
+                return True
+
+            elif sys.platform == "darwin":
+                # Prefer process name for activation (more reliable than title)
+                process_name = info.get("exe") or ""
+                title = info.get("title") or ""
+                if process_name:
+                    script = f'''
+                    tell application "System Events"
+                        set frontmost of process "{process_name}" to true
+                    end tell
+                    '''
+                else:
+                    script = f'''
+                    tell application "System Events"
+                        set procs to every process whose name contains "{title}"
+                        if (count of procs) > 0 then
+                            set frontmost of item 1 of procs to true
+                        end if
+                    end tell
+                    '''
+                subprocess.run(
+                    ["osascript", "-e", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                self.set_status("Activated Roblox window")
+                return True
+
+            elif sys.platform.startswith("linux"):
+                d = Xdisplay.Display()
+                try:
+                    win = d.create_resource_object("window", info["hwnd"])
+                    win.set_input_focus(X.RevertToParent, X.CurrentTime)
+                    win.configure(stack_mode=X.Above)
+                    d.sync()
+                finally:
+                    d.close()
+                self.set_status("Activated Roblox window")
+                return True
+
+        except Exception:
+            print(traceback.format_exc())
+            self.set_status("Failed to activate Roblox window")
+            return False
+
+        self.set_status("Activate Roblox not supported on this platform")
+        return False
 
     # Point Select
     def select_ratio(self, field_id=None):
@@ -4074,10 +4261,11 @@ class Api:
 
             else:
                 # Set Flag Before Starting Threads To Avoid Race Where
-                # The Capture Thread Starts, Sees Macro_Runningfalse, And Exits Immediately.
+                # The Capture Thread Starts, Sees macro_running = False, And Exits Immediately.
                 self.macro_running = True
                 # Detect Roblox window (falls back to full-screen coordinates)
                 self.roblox_bounds = self.detect_roblox()
+                self.activate_roblox()
                 self.update_middle_area_cache()
                 # Save Current Settings To Config Before Starting
                 self.save_settings(self.current_config, self.vars)
@@ -4532,7 +4720,6 @@ class Api:
 
         self.capture_id = 0
         while self.macro_running:
-            print("Quartz")
             if sys.platform == "darwin":
                 image = Quartz.CGWindowListCreateImage(Quartz.CGRectInfinite, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID, Quartz.kCGWindowImageBestResolution)
             else:
@@ -4551,20 +4738,25 @@ class Api:
             time.sleep(self.scan_delay)
 
     def _build_sck_stream(self, display):
-        """Create an SCStream the same way the working ScreenCaptureKit probe does.
+        """Create an SCStream for the given SCDisplay.
+        Returns a live SCStream, or None if construction failed.
         Pixel size comes from the SCDisplay (pixels), not SCREEN_WIDTH * scale —
         a doubled Retina size starts cleanly and then never delivers a frame.
-
-        We explicitly tag the stream as sRGB via colorSpaceName so SCK performs
-        Display P3 -> sRGB conversion for us, matching what Quartz/MSS return.
-        Without this, the raw BGRA buffer is untagged (effectively Display P3 on
-        modern Macs) and running a second P3 -> sRGB ColorSync pass on it
-        over-converts greens (e.g. #9BFF9B -> #5CFF8A).
+        We tag the stream as sRGB via colorSpaceName so SCK performs
+        Display P3 -> sRGB conversion for us (matching Quartz/MSS). Without this
+        the raw BGRA buffer is untagged (effectively Display P3 on modern Macs)
+        and a second P3 -> sRGB pass over-converts greens.
         """
-        if sys.platform == "darwin":
+        if sys.platform != "darwin":
+            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
+
+        try:
             content_filter = SCContentFilter.alloc().initWithDisplay_excludingWindows_(
                 display, []
             )
+            if content_filter is None:
+                return None
+
             config = SCStreamConfiguration.alloc().init()
             try:
                 width = int(display.width())
@@ -4577,57 +4769,53 @@ class Api:
                 height = int(self.SCREEN_HEIGHT * get_scale_factor())
             config.setWidth_(width)
             config.setHeight_(height)
-            # kCVPixelFormatType_32BGRA
-            config.setPixelFormat_(0x42475241)
+            config.setPixelFormat_(0x42475241)  # kCVPixelFormatType_32BGRA
             config.setShowsCursor_(False)
             try:
-                # 60 FPS -> interval = 1/60 s. CMTimeMake(1, 60).
                 config.setMinimumFrameInterval_(_cm_time_make(1, 60))
             except Exception:
                 pass
-            # Ask SCK to deliver sRGB. This makes the CVPixelBuffer carry an
-            # sRGB-tagged color space, and SCK does the P3 -> sRGB transform
-            # internally, so the bytes we receive are already sRGB (matching
-            # MSS/Quartz). If we leave this unset, the buffer is untagged and
-            # _sck_sample_to_bgr's ColorSync P3->sRGB pass double-converts.
             try:
-                from Foundation import NSString
-                # kCGColorSpaceSRGB is the CFString constant name CoreGraphics
-                # uses for the sRGB color space.
                 config.setColorSpaceName_("kCGColorSpaceSRGB")
             except Exception:
-                # Some PyObjC builds want the raw CFString value instead.
                 try:
                     config.setColorSpaceName_(Quartz.kCGColorSpaceSRGB)
                 except Exception:
                     pass
 
-            self._sck_filter = content_filter
-            self._sck_config = config
             stream = SCStream.alloc().initWithFilter_configuration_delegate_(
                 content_filter, config, None
             )
+            if stream is None:
+                return None
+
+            # Only keep refs once construction succeeded.
+            self._sck_filter = content_filter
+            self._sck_config = config
             return stream
-        else:
-            print("ScreenCaptureKit activated on windows, stopping.")
-            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
+
+        except Exception:
+            print("ScreenCaptureKit _build_sck_stream failed:\n", traceback.format_exc())
+            return None
 
     def capture_loop_screencapturekit(self):
+        """Continuous capture loop using ScreenCaptureKit (macOS 12.3+).
+        Falls back to capture_loop_quartz if SCK is unavailable or fails.
         """
-        Continuous capture loop using ScreenCaptureKit (macOS 12.3+).
-        Falls back to capture_loop_quartz if SCK is unavailable, fails to
-        start, or produces no frames within a short grace period.
-        """
-        if sys.platform == "darwin":
-            if not _SCK_AVAILABLE:
-                return self.capture_loop_quartz()
+        if sys.platform != "darwin":
+            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
 
-            if not self.macro_running:
-                return
+        if not _SCK_AVAILABLE:
+            return self.capture_loop_quartz()
+        if not self.macro_running:
+            return
 
-            #  Resolve the primary display 
+        stream = None
+        try:
+            # --- resolve primary display (unchanged) ---
             display_holder = {"display": None, "error": None}
             done = threading.Event()
+
             def _content_handler(content, error):
                 try:
                     if error:
@@ -4636,26 +4824,26 @@ class Api:
                         display_holder["error"] = "no shareable content"
                     else:
                         displays = content.displays()
-                        if displays and len(displays) > 0:
+                        if displays:
                             display_holder["display"] = displays[0]
                         else:
                             display_holder["error"] = "no displays"
                 finally:
                     done.set()
+
             SCShareableContent.getShareableContentWithCompletionHandler_(_content_handler)
-            # Pump the run loop while we wait (do NOT block on Event.wait here).
             deadline = time.time() + 5.0
             while not done.is_set() and time.time() < deadline:
                 if not self.macro_running:
                     return
-
                 try:
-                    from Foundation import NSRunLoop
+
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )
                 except Exception:
                     time.sleep(0.05)
+
             display = display_holder.get("display")
             if display is None:
                 err = display_holder.get("error")
@@ -4663,13 +4851,13 @@ class Api:
                 print(f"ScreenCaptureKit Error\n{err}")
                 return self.capture_loop_quartz()
 
-            #  Sample callback (runs on SCK's dispatch queue) 
+            # --- sample callback ---
             self._sck_sample_count = 0
             self._sck_convert_fail = 0
+
             def _on_sample(sample_buffer):
                 if not self.macro_running:
                     return
-
                 self._sck_sample_count += 1
                 try:
                     frame = _sck_sample_to_bgr(sample_buffer)
@@ -4678,24 +4866,25 @@ class Api:
                     self.set_status(f"ScreenCaptureKit sample conversion failed: {exc}")
                     print("ScreenCaptureKit sample conversion error:\n", traceback.format_exc())
                     return
-
                 if frame is None:
                     self._sck_convert_fail += 1
                     return
-
                 self.capture_frame = frame
                 self.capture_id = self.capture_id + 1
+
             output = _SCStreamOutput.alloc().initWithCallback_(_on_sample)
-            self._sck_output = output  # keep the delegate alive
-            #  Create + configure the stream -
+            self._sck_output = output  # keep delegate alive
+
+            # --- build + attach ---
+            stream = self._build_sck_stream(display)
+            if stream is None:
+                self.set_status("ScreenCaptureKit build failed; using Quartz")
+                return self.capture_loop_quartz()
+
+            self._sck_stream = stream
             try:
-                stream = self._build_sck_stream(display)
-                self._sck_stream = stream
                 added = stream.addStreamOutput_type_sampleHandlerQueue_error_(
-                    output,
-                    _SCK_OUTPUT_SCREEN,
-                    None,
-                    None,
+                    output, _SCK_OUTPUT_SCREEN, None, None,
                 )
                 add_error = None
                 if isinstance(added, tuple):
@@ -4703,21 +4892,21 @@ class Api:
                     add_error = added[1] if len(added) > 1 else None
                 else:
                     add_ok = added
-                # BOOL methods return True. None is success on builds that drop the error out-param.
                 if add_ok is False or add_error:
                     raise RuntimeError(f"addStreamOutput failed: {add_error or add_ok}")
-
             except Exception as e:
                 self.set_status(f"ScreenCaptureKit setup failed: {e}; using Quartz")
                 print("ScreenCaptureKit setup failed:\n", traceback.format_exc())
                 return self.capture_loop_quartz()
 
-            #  Start and pump the run loop while waiting --
+            # --- start ---
             started = threading.Event()
             start_error = {"error": None}
+
             def _start_handler(error):
                 start_error["error"] = error
                 started.set()
+
             try:
                 stream.startCaptureWithCompletionHandler_(_start_handler)
             except Exception as e:
@@ -4726,44 +4915,35 @@ class Api:
                 return self.capture_loop_quartz()
 
             start_deadline = time.time() + 5.0
-            while (self.macro_running
-                and not started.is_set()
+            while (self.macro_running and not started.is_set()
                 and time.time() < start_deadline):
                 try:
-                    from Foundation import NSRunLoop
+
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )
                 except Exception:
                     time.sleep(0.05)
+
             if not started.is_set() or start_error["error"] is not None:
                 self.set_status(
-                    f"ScreenCaptureKit start failed "
-                    f"({start_error['error']}); using Quartz"
+                    f"ScreenCaptureKit start failed ({start_error['error']}); using Quartz"
                 )
-                print("ScreenCaptureKit start raised:\n", start_error['error'])
-                try:
-                    stream.stopCaptureWithCompletionHandler_(lambda e: None)
-                except Exception:
-                    pass
-
+                print("ScreenCaptureKit start raised:\n", start_error["error"])
                 return self.capture_loop_quartz()
 
-            #  Wait for the FIRST frame 
-            # If the delegate never fires (permissions, bad format, blocked
-            # queue), capture_frame stays None forever. Detect that and fall
-            # back so the user doesn't get a silently dead macro.
+            # --- wait for first frame ---
             first_frame_deadline = time.time() + 3.0
-            while (self.macro_running
-                and self.capture_frame is None
+            while (self.macro_running and self.capture_frame is None
                 and time.time() < first_frame_deadline):
                 try:
-                    from Foundation import NSRunLoop
+
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )
                 except Exception:
                     time.sleep(0.05)
+
             if self.capture_frame is None:
                 samples = getattr(self, "_sck_sample_count", 0)
                 failed = getattr(self, "_sck_convert_fail", 0)
@@ -4778,22 +4958,16 @@ class Api:
                         f"{getattr(_sck_sample_to_bgr, 'last_error', None)}"
                     )
                 else:
-                    self.set_status(
-                        "ScreenCaptureKit produced no frames; using Quartz"
-                    )
+                    self.set_status("ScreenCaptureKit produced no frames; using Quartz")
                     print("ScreenCaptureKit produced no frames")
-                try:
-                    stream.stopCaptureWithCompletionHandler_(lambda e: None)
-                except Exception:
-                    pass
-
                 return self.capture_loop_quartz()
 
-            #  Idle loop — frames arrive on the SCK callback thread -
+            # --- idle until macro stops ---
             try:
                 from Foundation import NSRunLoop
             except Exception:
                 NSRunLoop = None
+
             while self.macro_running:
                 if NSRunLoop is not None:
                     NSRunLoop.currentRunLoop().runUntilDate_(
@@ -4801,19 +4975,24 @@ class Api:
                     )
                 else:
                     time.sleep(0.05)
-            #  Stop cleanly --
-            try:
-                stop_done = threading.Event()
-                def _stop_handler(error):
-                    stop_done.set()
-                stream.stopCaptureWithCompletionHandler_(_stop_handler)
-                stop_done.wait(timeout=3.0)
-            except Exception:
-                pass
 
-        else:
-            print("ScreenCaptureKit activated on windows, stopping.")
-            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
+        finally:
+            # Always stop a stream that was actually started, on every exit path.
+            if stream is not None:
+                try:
+                    stop_done = threading.Event()
+                    def _stop_handler(error):
+                        stop_done.set()
+                    stream.stopCaptureWithCompletionHandler_(_stop_handler)
+                    stop_done.wait(timeout=3.0)
+                except Exception:
+                    pass
+
+            # Drop native refs so a stale delegate cannot keep writing capture_frame.
+            self._sck_stream = None
+            self._sck_output = None
+            self._sck_filter = None
+            self._sck_config = None
 
     def process_image_for_ocr(self, img):
         # Convert To Grayscale
@@ -6595,12 +6774,18 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     if sovereign_right2 is not None:
                         distance = round(abs(sovereign_right2 - sovereign_left) / sovereign_width, 2)
                         while distance < maximum_percentage:
+                            self.status_overlay.set_line(1, "Sovereign %: ", (distance * 100))
                             if distance < minimum_percentage:
+                                time.sleep(0.1)
+                                self.status_overlay.set_line(2, "Clicking", f"Slot {fishing_rod_slot}")
                                 self._send_key(fishing_rod_slot)
                                 time.sleep(0.1)
+                                self.status_overlay.set_line(2, "Clicking", f"Slot {relic_slot}")
                                 self._send_key(relic_slot)
+                                self.status_overlay.set_line(2, "Clicking Enchant", f"{enchantment_click_position_x}, {enchantment_click_position_y}")
                                 self._click_at(enchantment_click_position_x, enchantment_click_position_y)
                                 time.sleep(enchantment_click_delay)
+                                self.status_overlay.set_line(2, "Clicking Confirm", f"{enchantment_click_position_x2}, {enchantment_click_position_y2}")
                                 self._click_at(enchantment_click_position_x2, enchantment_click_position_y2)
                                 time.sleep(enchantment_click_delay2)
                             elif distance > maximum_percentage:

@@ -1,57 +1,53 @@
 {
-    "last_config": "Default",
+    "last_config": "Requiem",
     "bar_areas": {
         "fish": {
-            "x": 0.29854517195767205,
-            "y": 0.8394356292711963,
-            "width": 0.40349298941798944,
-            "height": 0.0387242372683649
+            "x": 0.29742083333333336,
+            "y": 0.8424664442326025,
+            "width": 0.4047,
+            "height": 0.014721067683508095
         },
-        "fish_1_bellona": {
-            "x": 0.0817,
-            "y": 0.838251476793249,
-            "width": 0.3953,
-            "height": 0.0404
-        },
-        "fish_2_bellona": {
-            "x": 0.514,
-            "y": 0.8371966244725739,
-            "width": 0.3953,
-            "height": 0.0404
-        },
+        "fish_1_bellona": null,
+        "fish_2_bellona": null,
         "fish_tranquility": null,
         "friend": {
-            "x": 0.004599999999999795,
-            "y": 0.9030999999999999,
+            "x": 0.004600000000000001,
+            "y": 0.9031,
             "width": 0.0355,
             "height": 0.08500000000000002
         },
         "totem": null,
-        "sovereign": null,
-        "noiseform": {
-            "x": 0.4222,
-            "y": 0.3686,
-            "width": 0.2056,
-            "height": 0.28730000000000006
+        "sovereign": {
+            "x": 0.2844,
+            "y": 0.9639880838894187,
+            "width": 0.4297,
+            "height": 0.0192
         },
+        "noiseform": null,
         "lullaby": null,
         "stellarwave": null,
         "chat": null,
+        "backpack": {
+            "x": 0.3842,
+            "y": 0.8255999999999999,
+            "width": 0.2316,
+            "height": 0.1276
+        },
         "treasure_appraisal": null,
         "appraisal_hotbar": null,
         "enchantment": null,
         "angler_quest": null
     },
-    "start_key": "f5",
-    "area_selector_key": "f6",
-    "stop_key": "f7",
+    "start_key": "F5",
+    "area_selector_key": "F6",
+    "stop_key": "F7",
     "screenshot_key": "f8",
+    "efficiency_mode": false,
     "tos_accepted": false,
     "roblox_bounds_cache": {
         "left": 0.0,
         "top": 31.0,
         "width": 1920.0,
         "height": 1049.0
-    },
-    "efficiency_mode": false
+    }
 }

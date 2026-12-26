@@ -1,10 +1,10 @@
 {
     "global_settings": "off",
-    "automation_mode": "fishing",
+    "automation_mode": "disabled",
     "fishing_profile": "normal",
-    "start_key": "f5",
-    "area_selector_key": "f6",
-    "stop_key": "f7",
+    "start_key": "P",
+    "area_selector_key": "O",
+    "stop_key": "M",
     "auto_zoom": "off",
     "auto_refresh": "on",
     "fish_overlay": "on",
@@ -38,9 +38,6 @@
     "perfect_cast_timing_1500": "-0.06",
     "perfect_cast_timing_1600": "-0.08",
     "perfect_cast_timing_1600_plus": "-0.1",
-    
-    
-    
     "shake_tolerance": "5",
     "shake_scan_delay": "0.12",
     "shake_failsafe": "120",
@@ -109,8 +106,8 @@
     "hunt_fishes": "Megalodon, Kraken",
     "hunt_cycles": "20",
     "sovereign_recharge": "off",
-    "minimum_percentage": "5",
-    "maximum_percentage": "95",
+    "a": "5",
+    "b": "95",
     "auto_buy_bait": "off",
     "bait_cycles": "100",
     "bait_move_time": "0.6",
@@ -168,5 +165,7 @@
     "fish_line_min_density": "0.8",
     "note_delay": "0.3",
     "tranquility_note_ratio": "0.8",
-    "angler_click_position3": "0.5, 0.5"
+    "angler_click_position3": "0.5, 0.5",
+    "shake_color": "#FFFFFF",
+    "shake_mode": "pixel"
 }

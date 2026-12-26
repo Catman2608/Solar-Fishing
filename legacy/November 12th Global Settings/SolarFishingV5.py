@@ -299,13 +299,16 @@ elif sys.platform == "darwin":
     # ScreenCaptureKit (preferred capture backend on macOS 12.3+)
     try:
         import ScreenCaptureKit as _SCK
-        from collections import OrderedDict
-        try:
-            from Foundation import NSRunLoop
-        except:
-            NSRunLoop = None
-        from ScreenCaptureKit import (SCShareableContent, SCContentFilter, SCStreamConfiguration, SCStream, SCStreamOutputType, SCStreamOutputTypeScreen)
+        from ScreenCaptureKit import (
+            SCShareableContent,
+            SCContentFilter,
+            SCStreamConfiguration,
+            SCStream,
+            SCStreamOutputType,
+            SCStreamOutputTypeScreen,
+        )
         from Foundation import NSDate, NSObject
+        from Foundation import NSRunLoop
         import objc
         _SCK_AVAILABLE = True
         # PyObjC exposes the enum as a NewType. Cases are module constants
@@ -529,543 +532,338 @@ elif sys.platform.startswith("linux"):
             xtest.fake_input(d, X.KeyRelease, keycode)
             d.sync()
 
-# ---------------------------------------------------------------------------
-# ScreenCaptureKit region capture (inlined from DeepFish macOS v1.1.7)
-#
-# One stream per capture region, lazy pixel copy, blocking condition-based
-# frame handoff, MSS fallback with a format compatibility check, and
-# exclusion of the app's own windows (live preview, HUD).
-#
-# All public geometry is in Quartz screen points. Output is tightly packed
-# BGRA at pixel_scale pixels per point.
-# ---------------------------------------------------------------------------
-
-class NoNewFrame(TimeoutError):
-    '''The stream is alive but has no unconsumed complete frame.'''
-
-
-def _source_rect(region, display):
-    x, y, w, h = (region[k] for k in ('left', 'top', 'width', 'height'))
-    dx, dy, dw, dh = display
-    if w <= 0 or h <= 0 or x < dx or y < dy or x + w > dx + dw or y + h > dy + dh:
-        raise ValueError('Capture region must fit inside one display')
-    return (x - dx, y - dy), (w, h)
-
-
-def _copy_bgra(buffer, width, height, stride):
-    if width <= 0 or height <= 0 or stride < width * 4:
-        raise ValueError('Invalid BGRA frame dimensions')
-    rows = np.frombuffer(buffer, dtype=np.uint8, count=stride * height).reshape(height, stride)
-    return rows[:, :width * 4].reshape(height, width, 4).copy()
-
-
-def _compatible_pixels(native, reference):
-    '''Startup sanity check: native SCK output must match MSS format.
-
-    Own-process windows are excluded from SCK but not from MSS, so a patch
-    where one overlaps the region can differ; that must NOT send the region
-    to MSS (MSS would then show those windows to detection). A real format
-    mismatch (channel swap, wrong stride) makes nearly every coloured pixel
-    wrong, not a patch.
-    '''
-    if native.shape != reference.shape or native.dtype != np.uint8:
-        return False
-    delta = np.abs(native[::2, ::2, :3].astype(np.int16) - reference[::2, ::2, :3]).max(axis=2)
-    if float(np.quantile(delta, 0.75)) <= 12:
-        return True
-    ref = reference[::2, ::2, :3].astype(np.int16)
-    coloured = ref.max(axis=2) - ref.min(axis=2) >= 30
-    if coloured.mean() < 0.05:
-        return False
-    return float((delta[coloured] <= 12).mean()) >= 0.4
-
-
-class _PendingFrame:
-    '''A delivered SCK sample whose pixels are copied lazily, at most once.'''
-
-    def __init__(self, sample, width, height):
-        self.sample, self.width, self.height = sample, width, height
-        self.pixels = None
-        self.lock = threading.Lock()
-
-    def get(self):
-        if sys.platform != "darwin":
-            return 0
-        with self.lock:
-            if self.pixels is None:
-                import Quartz as Q
-                import CoreMedia as CM
-                pixel = CM.CMSampleBufferGetImageBuffer(self.sample)
-                if Q.CVPixelBufferLockBaseAddress(pixel, Q.kCVPixelBufferLock_ReadOnly) != 0:
-                    raise RuntimeError('Could not lock capture pixels')
-                try:
-                    stride = Q.CVPixelBufferGetBytesPerRow(pixel)
-                    base = Q.CVPixelBufferGetBaseAddress(pixel)
-                    self.pixels = _copy_bgra(base.as_buffer(stride * self.height), self.width, self.height, stride)
-                finally:
-                    Q.CVPixelBufferUnlockBaseAddress(pixel, Q.kCVPixelBufferLock_ReadOnly)
-                self.sample = None
-            return self.pixels
-
-
-def _pixels(frame):
-    if isinstance(frame, _PendingFrame):
-        return frame.get()
-    return frame
-
-
-class _LatestFrame:
-    '''Thread-safe single-slot holder for the newest complete frame.'''
-
-    def __init__(self):
-        self.condition = threading.Condition()
-        self.sequence = 0
-        self.frame = None
-        self.timestamp = 0.0
-        self.error = None
-        self.closed = False
-
-    def publish(self, frame, timestamp):
-        with self.condition:
-            if self.closed:
-                return
-            self.frame, self.timestamp = frame, timestamp
-            self.sequence += 1
-            self.condition.notify_all()
-
-    def fail(self, error):
-        with self.condition:
-            self.error = error
-            self.condition.notify_all()
-
-    def read(self, after, timeout):
-        with self.condition:
-            self.condition.wait_for(
-                (lambda: self.sequence > after or self.error or self.closed), timeout)
-            if self.error:
-                raise RuntimeError(str(self.error))
-            if self.closed:
-                raise RuntimeError('Capture closed')
-            if self.sequence <= after:
-                raise NoNewFrame('Waiting for a fresh capture frame')
-            sequence, frame, timestamp = self.sequence, self.frame, self.timestamp
-        return sequence, _pixels(frame), timestamp
-
-    def close(self):
-        with self.condition:
-            self.closed = True
-            self.frame = None
-            self.condition.notify_all()
-
-
-_receiver_class = None
-_receiver_lock = threading.Lock()
-_EXCLUSION_FAST, _EXCLUSION_SLOW = 0.15, 2.0
-_exclusion_burst_until = 0.0
-
-
-def expect_new_windows(seconds=2.5):
-    '''Call after showing a window that capture must leave out.'''
-    global _exclusion_burst_until
-    _exclusion_burst_until = max(_exclusion_burst_until, time.perf_counter() + seconds)
-
-
-def _receiver_class_factory():
-    if sys.platform != "darwin":
-        return
-    global _receiver_class
-    with _receiver_lock:
-        if _receiver_class is not None:
-            return _receiver_class
-        import objc
-        import ScreenCaptureKit as SCK
-        import CoreMedia as CM
-        import Quartz as Q
-        from Foundation import NSObject
-
-        class _CaptureReceiver(NSObject, protocols=[
-                objc.protocolNamed('SCStreamOutput'),
-                objc.protocolNamed('SCStreamDelegate')]):
-            def stream_didOutputSampleBuffer_ofType_(self, stream, sample, kind):
-                if kind != SCK.SCStreamOutputTypeScreen or self.owner is None:
-                    return
-                owner = self.owner
-                try:
-                    attachments = CM.CMSampleBufferGetSampleAttachmentsArray(sample, False)
-                    if not attachments:
-                        return
-                    status = attachments[0].get(SCK.SCStreamFrameInfoStatus)
-                    owner.last_callback = time.perf_counter()
-                    if status == SCK.SCFrameStatusIdle:
-                        owner.last_idle = owner.last_callback
-                        return
-                    if status != SCK.SCFrameStatusComplete:
-                        return
-                    pixel = CM.CMSampleBufferGetImageBuffer(sample)
-                    if pixel is None:
-                        return
-                    if Q.CVPixelBufferGetPixelFormatType(pixel) != Q.kCVPixelFormatType_32BGRA:
-                        raise ValueError('ScreenCaptureKit did not return BGRA')
-                    width, height = Q.CVPixelBufferGetWidth(pixel), Q.CVPixelBufferGetHeight(pixel)
-                    if (width, height) != owner.size:
-                        raise ValueError('ScreenCaptureKit region scale changed')
-                    frame = _PendingFrame(sample, width, height)
-                    now_host = CM.CMTimeGetSeconds(CM.CMClockGetTime(CM.CMClockGetHostTimeClock()))
-                    pts = CM.CMTimeGetSeconds(CM.CMSampleBufferGetPresentationTimeStamp(sample))
-                    age = max(0.0, now_host - pts)
-                    if not np.isfinite(age) or age > 0.25:
-                        return
-                    owner.latest.publish(frame, time.perf_counter() - age)
-                except Exception as exc:
-                    owner.latest.fail(exc)
-
-            def stream_didStopWithError_(self, stream, error):
-                if self.owner is not None:
-                    self.owner.latest.fail(error)
-
-        _receiver_class = _CaptureReceiver
-        return _receiver_class
-
-
-def _display_refresh_rate(display_id, fallback=60.0):
-    if sys.platform != "darwin":
-        return 0
-    import Quartz as Q
-    try:
-        mode = Q.CGDisplayCopyDisplayMode(display_id)
-        rate = Q.CGDisplayModeGetRefreshRate(mode) if mode else 0.0
-        if rate and rate > 1:
-            return float(rate)
-    except Exception:
-        pass
-    try:
-        for screen in AppKit.NSScreen.screens():
-            number = screen.deviceDescription().get('NSScreenNumber')
-            if number is None:
-                continue
-            if int(number) == int(display_id):
-                rate = float(screen.maximumFramesPerSecond())
-                if rate > 1:
-                    return rate
-    except Exception:
-        pass
-    return fallback
-
-
-def _await_completion(operation, timeout=4.0):
-    done = threading.Event()
-    result = []
-
-    def complete(*args):
-        result.extend(args)
-        done.set()
-
-    operation(complete)
-    if not done.wait(timeout):
-        raise TimeoutError('ScreenCaptureKit operation timed out')
-    if result and result[-1] is not None:
-        raise RuntimeError(str(result[-1]))
-    if len(result) > 1:
-        return result[0]
-
-
-_EXCLUDED_WINDOW_TITLES = {'Solar Fishing Live Preview',
-                           'Solar Fishing Live Preview · Bellona 1',
-                           'Solar Fishing Live Preview · Bellona 2'}
-
-
-def _own_process_ids():
-    ids = {os.getpid()}
-    try:
-        import multiprocessing
-        ids.update(child.pid for child in multiprocessing.active_children() if child.pid)
-    except Exception:
-        pass
-    return ids
-
-
-def _excluded_windows(content):
-    own = _own_process_ids()
-    out = []
-    for window in content.windows():
-        app = window.owningApplication()
-        if app is None or int(app.processID()) not in own:
-            if str(window.title() or '') not in _EXCLUDED_WINDOW_TITLES:
-                continue
-        out.append(window)
-    return out
-
-
-class _NativeRegion:
-    '''One SCK stream for one capture region, in Quartz screen points.'''
-
-    def __init__(self, region, fps, pixel_scale=1.0):
-        if sys.platform != "darwin":
-            return
-        import ScreenCaptureKit as SCK
-        import CoreMedia as CM
-        import Quartz as Q
-        self.latest = _LatestFrame()
-        self.sequence = 0
-        self.size = int(region['width'] * pixel_scale), int(region['height'] * pixel_scale)
-        self.last_callback = time.perf_counter()
-        self.last_idle = 0.0
-        self.stream = None
-        self.receiver = None
-        self.filter_generation = 0
-        self._exclusion_inflight = False
-        content = _await_completion(
-            (lambda cb: SCK.SCShareableContent
-                .getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(
-                    True, True, cb)))
-        display, crop = None, None
-        for candidate in content.displays():
-            bounds = Q.CGDisplayBounds(candidate.displayID())
-            try:
-                crop = _source_rect(region, (
-                    bounds.origin.x, bounds.origin.y,
-                    bounds.size.width, bounds.size.height))
-                display = candidate
-                break
-            except ValueError:
-                continue
-        if display is None:
-            raise ValueError('Region crosses displays or is outside the desktop')
-        self.refresh_rate = _display_refresh_rate(display.displayID())
-        config = SCK.SCStreamConfiguration.alloc().init()
-        config.setSourceRect_(crop)
-        config.setWidth_(self.size[0])
-        config.setHeight_(self.size[1])
-        config.setPixelFormat_(Q.kCVPixelFormatType_32BGRA)
-        config.setColorSpaceName_(Q.kCGColorSpaceSRGB)
-        config.setShowsCursor_(False)
-        config.setQueueDepth_(3)
-        config.setMinimumFrameInterval_(CM.CMTimeMake(1, self._capture_rate(fps)))
-        self.config, self.fps = config, fps
-        own = _excluded_windows(content)
-        self.display = display
-        self.excluded_ids = {window.windowID() for window in own}
-        self.filter_checked = time.perf_counter()
-        filter_ = SCK.SCContentFilter.alloc().initWithDisplay_excludingWindows_(display, own)
-        self.receiver = _receiver_class_factory().alloc().init()
-        self.receiver.owner = self
-        self.stream = SCK.SCStream.alloc().initWithFilter_configuration_delegate_(
-            filter_, config, self.receiver)
+def _cm_time_make(value, timescale):
+    """CMTime for SCStreamConfiguration.minimumFrameInterval.
+    CMTimeMake is CoreMedia, not Quartz. Quartz.CMTimeMake raises
+    AttributeError on current PyObjC (lazy import has no such symbol).
+    """
+    if sys.platform == "darwin":
+        value = int(value)
+        timescale = int(timescale)
         try:
-            ok, error = self.stream.addStreamOutput_type_sampleHandlerQueue_error_(
-                self.receiver, SCK.SCStreamOutputTypeScreen, None, None)
-            if not ok:
-                raise RuntimeError(str(error))
-            _await_completion(self.stream.startCaptureWithCompletionHandler_)
+            import CoreMedia
+            return CoreMedia.CMTimeMake(value, timescale)
+
         except Exception:
-            self.close()
-            raise
+            pass
 
-    def _capture_rate(self, fps):
-        cap = round(self.refresh_rate) or 360
-        return max(1, min(360, int(fps), cap))
-
-    def set_fps(self, fps):
-        if sys.platform != "darwin":
-            return
-        if fps == self.fps:
-            return
-        import CoreMedia as CM
-        self.config.setMinimumFrameInterval_(CM.CMTimeMake(1, self._capture_rate(fps)))
-        _await_completion(
-            (lambda cb: self.stream.updateConfiguration_completionHandler_(self.config, cb)))
-        self.fps = fps
-
-    def refresh_exclusions(self):
-        '''Add windows shown after start (live preview) to the exclusion list.
-        Only one query is in flight at a time so bursts cannot pile up.
-        '''
-        if sys.platform != "darwin":
-            return
-        now = time.perf_counter()
-        interval = _EXCLUSION_FAST if now < _exclusion_burst_until else _EXCLUSION_SLOW
-        if now - getattr(self, 'filter_checked', now) < interval or self.stream is None:
-            return
-        if self._exclusion_inflight:
-            return
-        self._exclusion_inflight = True
-        self.filter_checked = now
-        import ScreenCaptureKit as SCK
-
-        def listed(content, error):
-            self._exclusion_inflight = False
-            if content is None or self.stream is None:
-                return
+        maker = getattr(Quartz, "CMTimeMake", None) if sys.platform == "darwin" else None
+        if maker is not None:
             try:
-                windows = _excluded_windows(content)
-            except Exception:
-                return
-            try:
-                ids = {window.windowID() for window in windows}
-                if ids == self.excluded_ids:
-                    return
-                self.excluded_ids = ids
-                filter_ = SCK.SCContentFilter.alloc().initWithDisplay_excludingWindows_(
-                    self.display, windows)
-                self.stream.updateContentFilter_completionHandler_(filter_, None)
-                self.filter_generation += 1
-            except Exception:
-                return
+                return maker(value, timescale)
 
-        SCK.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(
-            True, True, listed)
-
-    def grab(self, wait=True):
-        self.refresh_exclusions()
-        try:
-            timeout = 3.0 if not self.sequence else 0.1 if wait else 0.0
-            self.sequence, frame, stamp = self.latest.read(self.sequence, timeout)
-        except NoNewFrame:
-            if not self.sequence or time.perf_counter() - self.last_callback > 5:
-                raise RuntimeError('ScreenCaptureKit stopped delivering frames')
-            still = self.latest.frame
-            if still is not None and time.perf_counter() - self.last_idle <= 0.25:
-                return _pixels(still), self.last_idle
-            raise
-        if time.perf_counter() - stamp > 0.25:
-            raise NoNewFrame('Discarded stale frame')
-        return frame, stamp
-
-    def close(self):
-        self.latest.close()
-        if self.stream is not None:
-            try:
-                _await_completion(self.stream.stopCaptureWithCompletionHandler_, timeout=1.0)
             except Exception:
                 pass
-        if self.receiver is not None:
-            self.receiver.owner = None
-        self.stream = self.receiver = None
 
-
-class _RegionCapture:
-    '''Worker-owned region streams with MSS fallback.'''
-
-    def __init__(self, fps=240, log=print, pixel_scale=1.0):
-        if sys.platform != "darwin":
-            return
-        self.fps = fps
-        self.log = log
-        self.pixel_scale = pixel_scale
-        self.fallback = None
-        self.regions = OrderedDict() if 'OrderedDict' in globals() else {}
-        self.timestamp = 0.0
-        self.backend = None
-        self.preference = 'ScreenCaptureKit'
-
-    def set_backend(self, preference):
-        if preference not in ('ScreenCaptureKit', 'MSS'):
-            raise ValueError('Unknown capture backend')
-        if preference == self.preference:
-            return
-        for native in self.regions.values():
-            if native is not None:
-                native.close()
-        self.regions.clear()
-        self.preference = preference
-        self.log(f'>>> CAPTURE: selected {preference}')
-
-    def _mss(self):
-        if self.fallback is None:
-            self.fallback = MSS()
-        return self.fallback
-
-    def set_fps(self, fps):
-        self.fps = fps
-        for key, native in list(self.regions.items()):
-            if native is not None:
-                try:
-                    native.set_fps(fps)
-                except Exception as exc:
-                    native.close()
-                    self.regions[key] = None
-                    self.log(f'>>> CAPTURE: rate update failed; using MSS ({exc})')
-                    continue
-
-    def grab(self, region, wait=True):
-        if self.preference == 'MSS':
-            frame = np.asarray(self._mss().grab(region))
-            self.timestamp, self.backend = time.perf_counter(), 'MSS'
-            return frame
-        key = tuple(int(region[k]) for k in ('left', 'top', 'width', 'height'))
-        if key not in self.regions:
-            if len(self.regions) >= 2:
-                _, old = self.regions.popitem(last=False)
-                if old is not None:
-                    old.close()
-            native = None
-            try:
-                native = _NativeRegion(region, self.fps, pixel_scale=self.pixel_scale)
-                frame, stamp = native.grab()
-                for attempt in range(3):
-                    try:
-                        reference = np.asarray(self._mss().grab(region))
-                    except Exception as exc:
-                        self.log(f'>>> CAPTURE: MSS comparison unavailable ({exc}); using native format checks')
-                        break
-                    if _compatible_pixels(frame, reference):
-                        break
-                    if attempt == 2:
-                        raise ValueError('RGB/Retina comparison differed from MSS')
-                    try:
-                        frame, stamp = native.grab()
-                    except NoNewFrame:
-                        continue
-                    except Exception:
-                        raise
-            except Exception as exc:
-                if native is not None:
-                    native.close()
-                self.regions[key] = None
-                self.log(f'>>> CAPTURE: using MSS fallback ({exc})')
-                frame = np.asarray(self._mss().grab(region))
-                self.timestamp, self.backend = time.perf_counter(), 'MSS'
-                return frame
-            self.regions[key] = native
-            self.timestamp, self.backend = stamp, 'ScreenCaptureKit'
-            self.log('>>> CAPTURE: ScreenCaptureKit region ready (BGRA)')
-            refresh_rate = getattr(native, 'refresh_rate', None)
-            if isinstance(refresh_rate, (int, float)) and self.fps > refresh_rate:
-                self.log(f'>>> CAPTURE: capturing at {round(refresh_rate)} fps '
-                         f'(display refresh) instead of {self.fps}')
-            return frame
-        native = self.regions[key]
+        # kCMTimeFlags_Valid = 1. Layout matches Apple's CMTime (24 bytes).
+        import objc as _objc
         try:
-            self.regions.move_to_end(key)
-        except AttributeError:
+            cm_time = _objc.createStructType("CMTime", b"{CMTime=qiIq}", ["value", "timescale", "flags", "epoch"],)
+        except Exception:
+            cm_time = _objc.lookUpStructType("CMTime")
+        return cm_time(value, timescale, 1, 0)
+
+    else:
+        return 0
+
+def _sck_cf_ptr(value):
+    """Address of a PyObjC opaque pointer (CMSampleBuffer / CVPixelBuffer)."""
+    if sys.platform == "darwin":
+        if value is None:
+            return 0
+
+        if isinstance(value, int):
+            return value
+
+        try:
+            import objc as _objc
+            raw = _objc.pyobjc_id(value)
+            if raw:
+                return int(raw)
+
+        except Exception:
             pass
-        if native is not None:
+
+        for attr in ("pointer", "__pointer__", "ptr"):
+            raw = getattr(value, attr, None)
+            if raw is None:
+                continue
+
             try:
-                native.set_fps(self.fps)
-                frame, self.timestamp = native.grab(wait=wait)
-                self.backend = 'ScreenCaptureKit'
-                return frame
-            except NoNewFrame:
-                raise
+                return int(raw)
+
+            except (TypeError, ValueError):
+                pass
+
+        try:
+            return int(ctypes.cast(value, ctypes.c_void_p).value or 0)
+
+        except Exception:
+            return 0
+
+    else:
+        return 0
+
+def _sck_coremedia():
+    if sys.platform == "darwin":
+        global _SCK_COREMEDIA
+        if _SCK_COREMEDIA is None:
+            lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreMedia.framework/CoreMedia")
+            lib.CMSampleBufferGetImageBuffer.argtypes = [ctypes.c_void_p]
+            lib.CMSampleBufferGetImageBuffer.restype = ctypes.c_void_p
+            _SCK_COREMEDIA = lib
+        return _SCK_COREMEDIA
+
+    else:
+        return None
+
+def _sck_corevideo():
+    if sys.platform == "darwin":
+        global _SCK_COREVIDEO
+        if _SCK_COREVIDEO is None:
+            lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreVideo.framework/CoreVideo")
+            lib.CVPixelBufferLockBaseAddress.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            lib.CVPixelBufferLockBaseAddress.restype = ctypes.c_int
+            lib.CVPixelBufferUnlockBaseAddress.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            lib.CVPixelBufferUnlockBaseAddress.restype = ctypes.c_int
+            lib.CVPixelBufferGetWidth.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetWidth.restype = ctypes.c_size_t
+            lib.CVPixelBufferGetHeight.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetHeight.restype = ctypes.c_size_t
+            lib.CVPixelBufferGetBytesPerRow.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetBytesPerRow.restype = ctypes.c_size_t
+            lib.CVPixelBufferGetBaseAddress.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetBaseAddress.restype = ctypes.c_void_p
+            lib.CVPixelBufferGetPixelFormatType.argtypes = [ctypes.c_void_p]
+            lib.CVPixelBufferGetPixelFormatType.restype = ctypes.c_uint32
+            _SCK_COREVIDEO = lib
+        return _SCK_COREVIDEO
+
+    else:
+        return None
+
+def _sck_copy_bgra(pixel_addr):
+    """Copy a BGRA CVPixelBuffer by address. Returns a contiguous BGRA array."""
+    if sys.platform == "darwin":
+        cv = _sck_corevideo()
+        if cv.CVPixelBufferLockBaseAddress(pixel_addr, 1) != 0:
+            return None
+
+        try:
+            fmt = int(cv.CVPixelBufferGetPixelFormatType(pixel_addr))
+            if fmt != 0x42475241:
+                return None
+
+            width = int(cv.CVPixelBufferGetWidth(pixel_addr))
+            height = int(cv.CVPixelBufferGetHeight(pixel_addr))
+            bytes_per_row = int(cv.CVPixelBufferGetBytesPerRow(pixel_addr))
+            base = cv.CVPixelBufferGetBaseAddress(pixel_addr)
+            if not base or width <= 0 or height <= 0 or bytes_per_row < width * 4:
+                return None
+
+            raw = np.frombuffer(
+                ctypes.string_at(base, bytes_per_row * height), dtype=np.uint8
+            ).reshape(height, bytes_per_row)
+            return np.ascontiguousarray(raw[:, : width * 4]).reshape(height, width, 4)
+
+        finally:
+            cv.CVPixelBufferUnlockBaseAddress(pixel_addr, 1)
+    return np.empty((1, 1))
+
+def _sck_copy_bgra_pyobjc(image_buffer):
+    """PyObjC CoreVideo path. Base address exposes as_buffer; copy before unlock."""
+    if sys.platform == "darwin":
+        cv = getattr(Quartz, "CoreVideo", None)
+        if cv is None:
+            return None
+
+        width = int(cv.CVPixelBufferGetWidth(image_buffer))
+        height = int(cv.CVPixelBufferGetHeight(image_buffer))
+        bytes_per_row = int(cv.CVPixelBufferGetBytesPerRow(image_buffer))
+        if width <= 0 or height <= 0 or bytes_per_row < width * 4:
+            return None
+
+        cv.CVPixelBufferLockBaseAddress(image_buffer, 0)
+        try:
+            base = cv.CVPixelBufferGetBaseAddress(image_buffer)
+            if base is None or not hasattr(base, "as_buffer"):
+                return None
+
+            raw = np.frombuffer(base.as_buffer(bytes_per_row * height), dtype=np.uint8)
+            raw = raw.reshape(height, bytes_per_row)
+            return np.ascontiguousarray(raw[:, : width * 4]).reshape(height, width, 4)
+
+        finally:
+            cv.CVPixelBufferUnlockBaseAddress(image_buffer, 0)
+    else:
+        return np.empty((1, 1))
+
+def _sck_ci_to_srgb_bgr(image_buffer):
+    """Render a non-BGRA pixel buffer through CoreImage into sRGB BGR."""
+    if sys.platform == "darwin":
+        global _SCK_CI_CONTEXT
+        try:
+            ci_image = Quartz.CIImage.imageWithCVPixelBuffer_(image_buffer)
+        except Exception:
+            ci_image = None
+        if ci_image is None:
+            return None
+
+        try:
+            extent = ci_image.extent()
+            width = int(extent.size.width)
+            height = int(extent.size.height)
+        except Exception:
+            return None
+
+        if width <= 0 or height <= 0:
+            return None
+
+        try:
+            if _SCK_CI_CONTEXT is None:
+                options = {}
+                working = getattr(Quartz, "kCIContextWorkingColorSpace", None)
+                output = getattr(Quartz, "kCIContextOutputColorSpace", None)
+                if working is not None:
+                    options[working] = _QUARTZ_SRGB_COLOR_SPACE
+                if output is not None:
+                    options[output] = _QUARTZ_SRGB_COLOR_SPACE
+                _SCK_CI_CONTEXT = Quartz.CIContext.contextWithOptions_(options or None)
+            cg_image = _SCK_CI_CONTEXT.createCGImage_fromRect_(ci_image, extent)
+        except Exception:
+            return None
+
+        if cg_image is None:
+            return None
+
+        frame = cgimage_to_srgb_numpy(cg_image)
+        if frame is None:
+            return None
+
+        return np.ascontiguousarray(frame)
+
+    return np.empty((1, 1))
+
+def _sck_sample_to_bgr(sample_buffer):
+    """ScreenCaptureKit sample -> contiguous sRGB BGR uint8.
+    The SCStreamConfiguration is tagged with kCGColorSpaceSRGB, so SCK
+    already performs Display P3 -> sRGB conversion before handing us the
+    buffer. The raw BGRA bytes are therefore sRGB and must NOT be run
+    through another ColorSync P3 -> sRGB pass (that double-converts greens,
+    e.g. #9BFF9B -> #5CFF8A).
+    """
+    _sck_sample_to_bgr.last_error = None
+    if sys.platform != "darwin" or sample_buffer is None:
+        return None
+
+    try:
+        bgra = None
+        pixel_addr = _sck_coremedia().CMSampleBufferGetImageBuffer(_sck_cf_ptr(sample_buffer))
+        if pixel_addr:
+            bgra = _sck_copy_bgra(pixel_addr)
+        if bgra is None:
+            image_buffer = None
+            try:
+                import CoreMedia
+                image_buffer = CoreMedia.CMSampleBufferGetImageBuffer(sample_buffer)
             except Exception as exc:
-                native.close()
-                self.regions[key] = None
-                self.log(f'>>> CAPTURE: stream failed; using MSS ({exc})')
-        frame = np.asarray(self._mss().grab(region))
-        self.timestamp, self.backend = time.perf_counter(), 'MSS'
-        return frame
+                _sck_sample_to_bgr.last_error = exc
+                image_buffer = None
+            if image_buffer is not None:
+                bgra = _sck_copy_bgra_pyobjc(image_buffer)
+                if bgra is None:
+                    return _sck_ci_to_srgb_bgr(image_buffer)
 
-    def __enter__(self):
-        return self
+        if bgra is None:
+            if _sck_sample_to_bgr.last_error is None:
+                _sck_sample_to_bgr.last_error = "no BGRA image buffer"
+            return None
 
-    def __exit__(self, *args):
-        for native in self.regions.values():
-            if native is not None:
-                native.close()
-        self.regions.clear()
-        if self.fallback is not None:
-            self.fallback.close()
-            self.fallback = None
+        # Buffers are already sRGB (SCStreamConfiguration.colorSpaceName was
+        # set to kCGColorSpaceSRGB), so just strip the alpha channel.
+        return np.ascontiguousarray(bgra[:, :, :3])
+
+    except Exception as exc:
+        _sck_sample_to_bgr.last_error = exc
+        return None
+
+_sck_sample_to_bgr.last_error = None
+_SCK_CI_CONTEXT = None
+_SCK_COREMEDIA = None
+_SCK_COREVIDEO = None
+# ScreenCaptureKit
+if sys.platform == "darwin" and _SCK_AVAILABLE:
+    # Register before the class exists so the callback argument is a
+    # CMSampleBuffer, not a generic pointer (that path warns and then
+    # CMSampleBufferGetImageBuffer rejects it).
+    try:
+        objc.registerMetaDataForSelector(
+            b"NSObject",
+            b"stream:didOutputSampleBuffer:ofType:",
+            {
+                "arguments": {
+                    2: {"type": b"@"},
+                    3: {"type": b"^{opaqueCMSampleBuffer=}"},
+                    4: {"type": b"q"},
+                }
+            },
+        )
+    except Exception:
+        pass
+
+    import warnings
+    warnings.filterwarnings(
+        "ignore",
+        message=r"PyObjCPointer created:.*opaqueCMSampleBuffer",
+    )
+    class _SCStreamOutput(NSObject):
+        """
+        Delegate that receives CMSampleBuffers from an SCStream and forwards
+        them to a Python callback. Runs on a ScreenCaptureKit-owned thread.
+        """
+        def initWithCallback_(self, callback):
+            self = objc.super(_SCStreamOutput, self).init()
+            if self is None:
+                return None
+
+            self._callback = callback
+            return self
+
+        def stream_didOutputSampleBuffer_ofType_(self, stream, sample_buffer, output_type):
+            # SCStreamOutputTypeScreen is 0. A NewType wrapper must not drop frames.
+            try:
+                if int(output_type) != int(_SCK_OUTPUT_SCREEN):
+                    return
+
+            except Exception:
+                pass
+
+            try:
+                self._callback(sample_buffer)
+            except Exception:
+                # Never let an exception escape into the ObjC/CoreMedia
+                # callback — it would crash the process.
+                pass
+
+    # Without this, PyObjC wraps the callback argument as a generic pointer and
+    # warns "PyObjCPointer created: ... ^{opaqueCMSampleBuffer=}".
+    try:
+        objc.registerMetaDataForSelector(
+            b"NSObject",
+            b"stream:didOutputSampleBuffer:ofType:",
+            {
+                "arguments": {
+                    2: {"type": b"@"},
+                    3: {"type": b"^{opaqueCMSampleBuffer=}"},
+                    4: {"type": b"q"},
+                }
+            },
+        )
+    except Exception:
+        pass
+
+    import warnings
+    warnings.filterwarnings("ignore", message=r"PyObjCPointer created:.*opaqueCMSampleBuffer",)
 
 # Validate Tesseract Path
 def get_tesseract_path(configured_path=None):
@@ -5184,48 +4982,262 @@ class Api:
             self.capture_id += 1
             time.sleep(self.scan_delay)
 
-    def capture_loop_screencapturekit(self):
-        """Continuous capture via _RegionCapture (ScreenCaptureKit + MSS fallback).
-        Publishes self.capture_frame / self.capture_id for the macro to read.
+    def _build_sck_stream(self, display):
+        """Create an SCStream for the given SCDisplay.
+        Returns a live SCStream, or None if construction failed.
+        Pixel size comes from the SCDisplay (pixels), not SCREEN_WIDTH * scale —
+        a doubled Retina size starts cleanly and then never delivers a frame.
+        We tag the stream as sRGB via colorSpaceName so SCK performs
+        Display P3 -> sRGB conversion for us (matching Quartz/MSS). Without this
+        the raw BGRA buffer is untagged (effectively Display P3 on modern Macs)
+        and a second P3 -> sRGB pass over-converts greens.
         """
         if sys.platform != "darwin":
             raise RuntimeError("ScreenCaptureKit is not supported on Windows")
+
+        try:
+            content_filter = SCContentFilter.alloc().initWithDisplay_excludingWindows_(
+                display, []
+            )
+            if content_filter is None:
+                return None
+
+            config = SCStreamConfiguration.alloc().init()
+            try:
+                width = int(display.width())
+                height = int(display.height())
+            except Exception:
+                width = 0
+                height = 0
+            if width <= 0 or height <= 0:
+                width = int(self.SCREEN_WIDTH * get_scale_factor())
+                height = int(self.SCREEN_HEIGHT * get_scale_factor())
+            config.setWidth_(width)
+            config.setHeight_(height)
+            config.setPixelFormat_(0x42475241)  # kCVPixelFormatType_32BGRA
+            config.setShowsCursor_(False)
+            try:
+                config.setMinimumFrameInterval_(_cm_time_make(1, 60))
+            except Exception:
+                pass
+            try:
+                config.setColorSpaceName_("kCGColorSpaceSRGB")
+            except Exception:
+                try:
+                    config.setColorSpaceName_(Quartz.kCGColorSpaceSRGB)
+                except Exception:
+                    pass
+
+            stream = SCStream.alloc().initWithFilter_configuration_delegate_(
+                content_filter, config, None
+            )
+            if stream is None:
+                return None
+
+            # Only keep refs once construction succeeded.
+            self._sck_filter = content_filter
+            self._sck_config = config
+            return stream
+
+        except Exception:
+            print("ScreenCaptureKit _build_sck_stream failed:\n", traceback.format_exc())
+            return None
+
+    def capture_loop_screencapturekit(self):
+        """Continuous capture loop using ScreenCaptureKit (macOS 12.3+).
+        Falls back to capture_loop_quartz if SCK is unavailable or fails.
+        """
+        if sys.platform != "darwin":
+            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
+
         if not _SCK_AVAILABLE:
             return self.capture_loop_quartz()
         if not self.macro_running:
             return
 
-        scale = get_scale_factor() or 1.0
-        region = {"left": 0, "top": 0,
-                "width": int(SCREEN_WIDTH), "height": int(SCREEN_HEIGHT)}
-
-        capture = _RegionCapture(fps=60, log=lambda m: None, pixel_scale=scale)
-        self._region_capture = capture
+        stream = None
         try:
-            try:
-                frame, _ = capture.grab(region, wait=True)
-                self.capture_frame = self._normalize_capture_size(frame)
-                self.capture_id += 1
-            except Exception as exc:
-                self.set_status(f"ScreenCaptureKit unavailable ({exc}); using Quartz")
+            # --- resolve primary display (unchanged) ---
+            display_holder = {"display": None, "error": None}
+            done = threading.Event()
+
+            def _content_handler(content, error):
+                try:
+                    if error:
+                        display_holder["error"] = error
+                    elif content is None:
+                        display_holder["error"] = "no shareable content"
+                    else:
+                        displays = content.displays()
+                        if displays:
+                            display_holder["display"] = displays[0]
+                        else:
+                            display_holder["error"] = "no displays"
+                finally:
+                    done.set()
+
+            SCShareableContent.getShareableContentWithCompletionHandler_(_content_handler)
+            deadline = time.time() + 5.0
+            while not done.is_set() and time.time() < deadline:
+                if not self.macro_running:
+                    return
+                try:
+
+                    NSRunLoop.currentRunLoop().runUntilDate_(
+                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
+                    )
+                except Exception:
+                    time.sleep(0.05)
+
+            display = display_holder.get("display")
+            if display is None:
+                err = display_holder.get("error")
+                self.set_status(f"ScreenCaptureKit unavailable ({err}); using Quartz")
+                print(f"ScreenCaptureKit Error\n{err}")
                 return self.capture_loop_quartz()
 
-            while self.macro_running:
+            # --- sample callback ---
+            self._sck_sample_count = 0
+            self._sck_convert_fail = 0
+
+            def _on_sample(sample_buffer):
+                if not self.macro_running:
+                    return
+                self._sck_sample_count += 1
                 try:
-                    frame, _ = capture.grab(region, wait=True)
-                    self.capture_frame = self._normalize_capture_size(frame)
-                    self.capture_id += 1
-                except NoNewFrame:
-                    continue
+                    frame = _sck_sample_to_bgr(sample_buffer)
                 except Exception as exc:
-                    self.set_status(f"ScreenCaptureKit failed ({exc}); using Quartz")
-                    return self.capture_loop_quartz()
-        finally:
+                    self._sck_convert_fail += 1
+                    self.set_status(f"ScreenCaptureKit sample conversion failed: {exc}")
+                    print("ScreenCaptureKit sample conversion error:\n", traceback.format_exc())
+                    return
+                if frame is None:
+                    self._sck_convert_fail += 1
+                    return
+                self.capture_frame = frame
+                self.capture_id = self.capture_id + 1
+
+            output = _SCStreamOutput.alloc().initWithCallback_(_on_sample)
+            self._sck_output = output  # keep delegate alive
+
+            # --- build + attach ---
+            stream = self._build_sck_stream(display)
+            if stream is None:
+                self.set_status("ScreenCaptureKit build failed; using Quartz")
+                return self.capture_loop_quartz()
+
+            self._sck_stream = stream
             try:
-                capture.__exit__(None, None, None)
+                added = stream.addStreamOutput_type_sampleHandlerQueue_error_(
+                    output, _SCK_OUTPUT_SCREEN, None, None,
+                )
+                add_error = None
+                if isinstance(added, tuple):
+                    add_ok = added[0]
+                    add_error = added[1] if len(added) > 1 else None
+                else:
+                    add_ok = added
+                if add_ok is False or add_error:
+                    raise RuntimeError(f"addStreamOutput failed: {add_error or add_ok}")
+            except Exception as e:
+                self.set_status(f"ScreenCaptureKit setup failed: {e}; using Quartz")
+                print("ScreenCaptureKit setup failed:\n", traceback.format_exc())
+                return self.capture_loop_quartz()
+
+            # --- start ---
+            started = threading.Event()
+            start_error = {"error": None}
+
+            def _start_handler(error):
+                start_error["error"] = error
+                started.set()
+
+            try:
+                stream.startCaptureWithCompletionHandler_(_start_handler)
+            except Exception as e:
+                self.set_status(f"ScreenCaptureKit start raised: {e}; using Quartz")
+                print("ScreenCaptureKit start raised:\n", traceback.format_exc())
+                return self.capture_loop_quartz()
+
+            start_deadline = time.time() + 5.0
+            while (self.macro_running and not started.is_set()
+                and time.time() < start_deadline):
+                try:
+
+                    NSRunLoop.currentRunLoop().runUntilDate_(
+                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
+                    )
+                except Exception:
+                    time.sleep(0.05)
+
+            if not started.is_set() or start_error["error"] is not None:
+                self.set_status(
+                    f"ScreenCaptureKit start failed ({start_error['error']}); using Quartz"
+                )
+                print("ScreenCaptureKit start raised:\n", start_error["error"])
+                return self.capture_loop_quartz()
+
+            # --- wait for first frame ---
+            first_frame_deadline = time.time() + 3.0
+            while (self.macro_running and self.capture_frame is None
+                and time.time() < first_frame_deadline):
+                try:
+
+                    NSRunLoop.currentRunLoop().runUntilDate_(
+                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
+                    )
+                except Exception:
+                    time.sleep(0.05)
+
+            if self.capture_frame is None:
+                samples = getattr(self, "_sck_sample_count", 0)
+                failed = getattr(self, "_sck_convert_fail", 0)
+                if samples:
+                    self.set_status(
+                        f"ScreenCaptureKit frames failed color conversion "
+                        f"({failed}/{samples}); using Quartz"
+                    )
+                    print(
+                        f"ScreenCaptureKit received {samples} sample(s) but "
+                        f"color conversion failed ({failed}): "
+                        f"{getattr(_sck_sample_to_bgr, 'last_error', None)}"
+                    )
+                else:
+                    self.set_status("ScreenCaptureKit produced no frames; using Quartz")
+                    print("ScreenCaptureKit produced no frames")
+                return self.capture_loop_quartz()
+
+            # --- idle until macro stops ---
+            try:
+                from Foundation import NSRunLoop
             except Exception:
-                pass
-            self._region_capture = None
+                NSRunLoop = None
+
+            while self.macro_running:
+                if NSRunLoop is not None:
+                    NSRunLoop.currentRunLoop().runUntilDate_(
+                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
+                    )
+                else:
+                    time.sleep(0.05)
+
+        finally:
+            # Always stop a stream that was actually started, on every exit path.
+            if stream is not None:
+                try:
+                    stop_done = threading.Event()
+                    def _stop_handler(error):
+                        stop_done.set()
+                    stream.stopCaptureWithCompletionHandler_(_stop_handler)
+                    stop_done.wait(timeout=3.0)
+                except Exception:
+                    pass
+
+            # Drop native refs so a stale delegate cannot keep writing capture_frame.
+            self._sck_stream = None
+            self._sck_output = None
+            self._sck_filter = None
+            self._sck_config = None
 
     def process_image_for_ocr(self, img):
         # Convert To Grayscale

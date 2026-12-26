@@ -1,4 +1,4 @@
-const APP_VERSION = "2026.12.1";
+const APP_VERSION = "2026.12.3";
 const BETA_VERSION = "1";
 const DEVELOPER = "Catman2608";
 
@@ -88,6 +88,20 @@ async function detectRoblox() {
         const info = await api.detect_roblox();
     } catch (e) {
         setStatus("Error detecting Roblox window");
+        console.error(e);
+    }
+}
+
+async function activateRoblox() {
+    const api = _pyApi();
+    if (!api || typeof api.activate_roblox !== "function") {
+        setStatus("Activate Roblox not available");
+        return;
+    }
+    try {
+        const info = await api.activate_roblox();
+    } catch (e) {
+        setStatus("Error activating Roblox window");
         console.error(e);
     }
 }
@@ -1364,7 +1378,6 @@ async function selectRatio(target) {
         console.error(error);
     }
 }
-
 
 /* =========================
    BOTTOM BANNER

@@ -3436,7 +3436,7 @@ class Api:
                     return
 
                 try:
-                    from Foundation import NSRunLoop
+
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )
@@ -3516,7 +3516,7 @@ class Api:
                 and not started.is_set()
                 and time.time() < start_deadline):
                 try:
-                    from Foundation import NSRunLoop
+
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )
@@ -3544,7 +3544,7 @@ class Api:
                 and self.capture_frame is None
                 and time.time() < first_frame_deadline):
                 try:
-                    from Foundation import NSRunLoop
+
                     NSRunLoop.currentRunLoop().runUntilDate_(
                         NSDate.dateWithTimeIntervalSinceNow_(0.05)
                     )

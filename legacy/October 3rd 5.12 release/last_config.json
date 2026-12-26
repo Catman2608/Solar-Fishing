@@ -80,7 +80,7 @@
             "height": 0.1276
         }
     },
-    "start_key": "f5",
-    "area_selector_key": "f6",
-    "stop_key": "f7"
+    "start_key": "P",
+    "area_selector_key": "O",
+    "stop_key": "M"
 }

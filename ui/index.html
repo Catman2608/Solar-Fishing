@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Solar Fishing V2026.12.1</title>
+    <title>Solar Fishing V2026.12.3</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -135,7 +135,7 @@
                 <button class="window-control window-close" aria-label="Close" title="Close" onclick="closeWindow()"></button>
                 <button class="window-control window-minimize" aria-label="Minimize" title="Minimize" onclick="minimizeWindow()"></button>
             </div>
-            <div class="logo pywebview-drag-region">Solar Fishing V2026.12.1</div>
+            <div class="logo pywebview-drag-region">Solar Fishing V2026.12.3</div>
             <div class="status pywebview-drag-region hidden">Beta 1</div>
         </div>
         <div id="status_label" class="status-label pywebview-drag-region">Preview Mode</div>
@@ -261,6 +261,7 @@
                     </select>
                 </div>
                 <button class="secondary-button" type="button" id="detect_roblox_btn" onclick="detectRoblox()">Detect Roblox</button>
+                <button class="secondary-button" type="button" id="activate_roblox_btn" onclick="activateRoblox()">Activate Roblox</button>
 
                 <section class="panel open">
                     <div class="panel-header">
@@ -421,7 +422,7 @@
                     <div class="panel-body">
                         <div class="slider-row">
                             <label for="select_rod_duration">Select Rod Duration</label>
-                            <input class="range-input" id="select_rod_duration_slider" type="range" min="0.1" max="1" step="0.1" value="0.2" data-target="select_rod_duration">
+                            <input class="range-input" id="select_rod_duration_slider" type="range" min="0.1" max="1" step="0.1" value="0.5" data-target="select_rod_duration">
                             <input class="slider-value" id="select_rod_duration" type="text" inputmode="decimal" value="0.2" data-slider="select_rod_duration_slider">
                         </div>
                         <div class="slider-row">
@@ -781,7 +782,7 @@
                         </div>
                         <div class="text">
                             <label>Enchant Relic Slot</label>
-                            <input id=relic_slot type="text" placeholder="D">
+                            <input id=relic_slot type="text" placeholder="3">
                         </div>
                     </div>
                 </section>
@@ -901,7 +902,7 @@
                     <div class="panel-body">
                         <div class="dropdown">
                             <label for="auto_reconnect">Auto Reconnect:</label>
-                            <select name="auto_reconnect" id="auto_reconnect">
+                            <select name="auto_reconnect" id="auto_reconnect" placeholder="Disabled">
                                 <option value="Modern">Modern</option>
                                 <option value="Legacy">Legacy</option>
                                 <option value="Disabled">Disabled</option>
@@ -964,13 +965,38 @@
                                 <span class="slider"></span>
                             </label>
                         </div>
+                        <div class="slider-row">
+                            <label for="minimum_percentage">Percentage To Trigger</label>
+                            <input class="range-input" id="minimum_percentage_slider" type="range" min="0" max="1" step="0.05" value="0.5" data-target="minimum_percentage">
+                            <input class="slider-value" id="minimum_percentage" type="text" inputmode="decimal" value="0.5" placeholder="0.5" data-slider="minimum_percentage_slider">
+                        </div>
+                        <div class="slider-row">
+                            <label for="maximum_percentage">Percentage To Stop</label>
+                            <input class="range-input" id="maximum_percentage_slider" type="range" min="0" max="1" step="0.05" value="0.5" data-target="maximum_percentage">
+                            <input class="slider-value" id="maximum_percentage" type="text" inputmode="decimal" value="0.5" placeholder="0.5" data-slider="maximum_percentage_slider">
+                        </div>
+                        <div class="text point-select-row">
+                            <label>Click Position</label>
+                            <button onclick="selectRatio(enchantment_click_position)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
+                                <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
+                            </button>
+                            <input id="enchantment_click_position" type="text" placeholder="0.5, 0.5">
+                        </div>
+                        <div class="text point-select-row">
+                            <label>Click Position 2 (Gamepass)</label>
+                            <button onclick="selectRatio(enchantment_click_position2)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
+                                <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
+                            </button>
+                            <input id="enchantment_click_position2" type="text" placeholder="0.5, 0.5">
+                        </div>
+                        <div class="arrow">&darr;</div>
                         <div class="text">
-                            <label>Percentage To Trigger</label>
-                            <input id="minimum_percentage" type="text" placeholder="5">
+                            <label>Click Delay</label>
+                            <input id="enchantment_click_delay" type="text" placeholder="2">
                         </div>
                         <div class="text">
-                            <label>Percentage To Stop</label>
-                            <input id="maximum_percentage" type="text" placeholder="95">
+                            <label>Click Delay 2</label>
+                            <input id="enchantment_click_delay2" type="text" placeholder="2">
                         </div>
                     </div>
                 </section>
@@ -1205,29 +1231,7 @@
                             <input id="enchantment_e_delay" type="text" placeholder="0.4">
                         </div>
                         <div class="arrow">&darr;</div>
-                        <div class="text point-select-row">
-                            <label>Click Position</label>
-                            <button onclick="selectRatio(enchantment_click_position)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
-                                <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
-                            </button>
-                            <input id="enchantment_click_position" type="text" placeholder="0.5, 0.5">
-                        </div>
-                        <div class="text point-select-row">
-                            <label>Click Position 2 (Gamepass)</label>
-                            <button onclick="selectRatio(enchantment_click_position2)" class="secondary-button point-select-picker" type="button" title="Select point" aria-label="Select point">
-                                <svg class="icon" aria-hidden="true"><use href="#i-crosshair"></use></svg>
-                            </button>
-                            <input id="enchantment_click_position2" type="text" placeholder="0.5, 0.5">
-                        </div>
-                        <div class="arrow">&darr;</div>
-                        <div class="text">
-                            <label>Click Delay</label>
-                            <input id="enchantment_click_delay" type="text" placeholder="2">
-                        </div>
-                        <div class="text">
-                            <label>Click Delay 2</label>
-                            <input id="enchantment_click_delay2" type="text" placeholder="2">
-                        </div>
+                        <p>Go to Utilities > Auto Sovereign Recharge to set up positions</p>
                         <div class="arrow">&darr;</div>
                         <div class="text">
                             <label>Enchantments (Split by)</label>
@@ -1305,6 +1309,10 @@
                             <p class="faq-solution">The macro reads the screen many times a second. A low frame rate in Roblox makes the minigame harder to follow, so lower graphics directly helps tracking.
                                 Also, make sure to set controller mode to Predictive as it handles lag really well.
                             </p>
+                        </div>
+                        <div class="faq-item">
+                            <p class="faq-problem"><strong>WHEN I PRESS START IT CLOSE THE MACRO</strong></p>
+                            <p class="faq-solution">This is intentional. You should click the Roblox window before starting it.</p>
                         </div>
                     </div>
                 </section>
