@@ -48,7 +48,7 @@ jobs:
                   ls -lh SolarFishing.dmg
 
             - name: Upload DMG artifact
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v6
               with:
                   name: SolarFishing-macOS
                   path: SolarFishing.dmg
