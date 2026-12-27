@@ -647,18 +647,20 @@ def _sck_cf_ptr(value):
     else:
         return 0
 
-def _sck_coremedia():
-    if sys.platform == "darwin":
-        global _SCK_COREMEDIA
-        if _SCK_COREMEDIA is None:
-            lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreMedia.framework/CoreMedia")
-            lib.CMSampleBufferGetImageBuffer.argtypes = [ctypes.c_void_p]
-            lib.CMSampleBufferGetImageBuffer.restype = ctypes.c_void_p
-            _SCK_COREMEDIA = lib
-        return _SCK_COREMEDIA
+_SCK_COREMEDIA_HANDLE = None
 
-    else:
+def _sck_coremedia():
+    global _SCK_COREMEDIA_HANDLE
+    if sys.platform != "darwin":
         return None
+    if _SCK_COREMEDIA_HANDLE is None:
+        lib = ctypes.cdll.LoadLibrary(
+            "/System/Library/Frameworks/CoreMedia.framework/CoreMedia"
+        )
+        lib.CMSampleBufferGetImageBuffer.argtypes = [ctypes.c_void_p]
+        lib.CMSampleBufferGetImageBuffer.restype = ctypes.c_void_p
+        _SCK_COREMEDIA_HANDLE = lib
+    return _SCK_COREMEDIA_HANDLE
 
 def _sck_corevideo():
     if sys.platform == "darwin":
@@ -687,31 +689,43 @@ def _sck_corevideo():
 
 def _sck_copy_bgra(pixel_addr):
     """Copy a BGRA CVPixelBuffer by address. Returns a contiguous BGRA array."""
-    if sys.platform == "darwin":
-        cv = _sck_corevideo()
-        if cv.CVPixelBufferLockBaseAddress(pixel_addr, 1) != 0:
+    if sys.platform != "darwin":
+        return None
+
+    cv = _sck_corevideo()
+    if cv.CVPixelBufferLockBaseAddress(pixel_addr, 1) != 0:
+        return None
+
+    try:
+        fmt = int(cv.CVPixelBufferGetPixelFormatType(pixel_addr))
+        if fmt != 0x42475241:  # 'BGRA'
             return None
 
-        try:
-            fmt = int(cv.CVPixelBufferGetPixelFormatType(pixel_addr))
-            if fmt != 0x42475241:
-                return None
+        width = int(cv.CVPixelBufferGetWidth(pixel_addr))
+        height = int(cv.CVPixelBufferGetHeight(pixel_addr))
+        bytes_per_row = int(cv.CVPixelBufferGetBytesPerRow(pixel_addr))
+        base = cv.CVPixelBufferGetBaseAddress(pixel_addr)
+        if not base or width <= 0 or height <= 0 or bytes_per_row < width * 4:
+            return None
 
-            width = int(cv.CVPixelBufferGetWidth(pixel_addr))
-            height = int(cv.CVPixelBufferGetHeight(pixel_addr))
-            bytes_per_row = int(cv.CVPixelBufferGetBytesPerRow(pixel_addr))
-            base = cv.CVPixelBufferGetBaseAddress(pixel_addr)
-            if not base or width <= 0 or height <= 0 or bytes_per_row < width * 4:
-                return None
+        # Zero-copy view over the locked buffer.
+        view = np.ctypeslib.as_array(
+            ctypes.cast(base, ctypes.POINTER(ctypes.c_uint8)),
+            shape=(bytes_per_row * height,),
+        )
 
-            raw = np.frombuffer(
-                ctypes.string_at(base, bytes_per_row * height), dtype=np.uint8
-            ).reshape(height, bytes_per_row)
-            return np.ascontiguousarray(raw[:, : width * 4]).reshape(height, width, 4)
+        if bytes_per_row == width * 4:
+            # Packed buffer: one copy into a writable, contiguous array.
+            return np.array(view, dtype=np.uint8, copy=True).reshape(height, width, 4)
 
-        finally:
-            cv.CVPixelBufferUnlockBaseAddress(pixel_addr, 1)
-    return np.empty((1, 1))
+        # Padded rows: copy only the live pixels, one allocation.
+        rows = view.reshape(height, bytes_per_row)
+        out = np.empty((height, width, 4), dtype=np.uint8)
+        out[:, :, :] = rows[:, : width * 4].reshape(height, width, 4)
+        return out
+
+    finally:
+        cv.CVPixelBufferUnlockBaseAddress(pixel_addr, 1)
 
 def _sck_copy_bgra_pyobjc(image_buffer):
     """PyObjC CoreVideo path. Base address exposes as_buffer; copy before unlock."""
@@ -739,7 +753,7 @@ def _sck_copy_bgra_pyobjc(image_buffer):
         finally:
             cv.CVPixelBufferUnlockBaseAddress(image_buffer, 0)
     else:
-        return np.empty((1, 1))
+        return None
 
 def _sck_ci_to_srgb_bgr(image_buffer):
     """Render a non-BGRA pixel buffer through CoreImage into sRGB BGR."""
@@ -785,25 +799,27 @@ def _sck_ci_to_srgb_bgr(image_buffer):
 
         return np.ascontiguousarray(frame)
 
-    return np.empty((1, 1))
+    return None
+
+# Module-level scratch buffer, reused across frames when geometry matches.
+_SCK_BGR_SCRATCH = None
+_SCK_BGR_SCRATCH_SHAPE = None
 
 def _sck_sample_to_bgr(sample_buffer):
     """ScreenCaptureKit sample -> contiguous sRGB BGR uint8.
-    The SCStreamConfiguration is tagged with kCGColorSpaceSRGB, so SCK
-    already performs Display P3 -> sRGB conversion before handing us the
-    buffer. The raw BGRA bytes are therefore sRGB and must NOT be run
-    through another ColorSync P3 -> sRGB pass (that double-converts greens,
-    e.g. #9BFF9B -> #5CFF8A).
+    SCStreamConfiguration is tagged sRGB, so SCK already performs
+    Display P3 -> sRGB; do NOT run a second ColorSync pass.
     """
+    global _SCK_BGR_SCRATCH, _SCK_BGR_SCRATCH_SHAPE
     _sck_sample_to_bgr.last_error = None
     if sys.platform != "darwin" or sample_buffer is None:
         return None
 
     try:
-        bgra = None
-        pixel_addr = _sck_coremedia().CMSampleBufferGetImageBuffer(_sck_cf_ptr(sample_buffer))
-        if pixel_addr:
-            bgra = _sck_copy_bgra(pixel_addr)
+        import CoreMedia
+        pixel_addr = CoreMedia.CMSampleBufferGetImageBuffer(_sck_cf_ptr(sample_buffer))
+        bgra = _sck_copy_bgra(pixel_addr) if pixel_addr else None
+
         if bgra is None:
             image_buffer = None
             try:
@@ -811,7 +827,6 @@ def _sck_sample_to_bgr(sample_buffer):
                 image_buffer = CoreMedia.CMSampleBufferGetImageBuffer(sample_buffer)
             except Exception as exc:
                 _sck_sample_to_bgr.last_error = exc
-                image_buffer = None
             if image_buffer is not None:
                 bgra = _sck_copy_bgra_pyobjc(image_buffer)
                 if bgra is None:
@@ -822,9 +837,13 @@ def _sck_sample_to_bgr(sample_buffer):
                 _sck_sample_to_bgr.last_error = "no BGRA image buffer"
             return None
 
-        # Buffers are already sRGB (SCStreamConfiguration.colorSpaceName was
-        # set to kCGColorSpaceSRGB), so just strip the alpha channel.
-        return np.ascontiguousarray(bgra[:, :, :3])
+        h, w = bgra.shape[:2]
+        if _SCK_BGR_SCRATCH is None or _SCK_BGR_SCRATCH_SHAPE != (h, w):
+            _SCK_BGR_SCRATCH = np.empty((h, w, 3), dtype=np.uint8)
+            _SCK_BGR_SCRATCH_SHAPE = (h, w)
+        # In-place alpha strip into the reused buffer (one pass, no alloc).
+        _SCK_BGR_SCRATCH[:] = bgra[:, :, :3]
+        return _SCK_BGR_SCRATCH
 
     except Exception as exc:
         _sck_sample_to_bgr.last_error = exc
@@ -4759,29 +4778,46 @@ class Api:
 
             config = SCStreamConfiguration.alloc().init()
             try:
-                width = int(display.width())
-                height = int(display.height())
+                scale = get_scale_factor()
+                width = int(display.width() * scale)
+                height = int(display.height() * scale)
             except Exception:
                 width = 0
                 height = 0
             if width <= 0 or height <= 0:
-                width = int(self.SCREEN_WIDTH * get_scale_factor())
-                height = int(self.SCREEN_HEIGHT * get_scale_factor())
+                scale = get_scale_factor()
+                width = int(SCREEN_WIDTH * scale)
+                height = int(SCREEN_HEIGHT * scale)
             config.setWidth_(width)
             config.setHeight_(height)
             config.setPixelFormat_(0x42475241)  # kCVPixelFormatType_32BGRA
             config.setShowsCursor_(False)
             try:
-                config.setMinimumFrameInterval_(_cm_time_make(1, 60))
+                config.setQueueDepth_(3)
             except Exception:
                 pass
             try:
+                config.setCapturesAudio_(False)
+            except Exception:
+                pass
+            try:
+                config.setMinimumFrameInterval_(_cm_time_make(1, 60))
+            except Exception:
+                pass
+            tagged = False
+            try:
                 config.setColorSpaceName_("kCGColorSpaceSRGB")
+                tagged = True
             except Exception:
                 try:
                     config.setColorSpaceName_(Quartz.kCGColorSpaceSRGB)
+                    tagged = True
                 except Exception:
                     pass
+            if not tagged:
+                print("WARNING: SCStreamConfiguration colorSpaceName not set; "
+                    "frames may be untagged P3")
+                self.status_overlay.set_line(4, "Warning", "SCStreamConfiguration colorSpaceName not set")
 
             stream = SCStream.alloc().initWithFilter_configuration_delegate_(
                 content_filter, config, None
@@ -4851,26 +4887,65 @@ class Api:
                 print(f"ScreenCaptureKit Error\n{err}")
                 return self.capture_loop_quartz()
 
-            # --- sample callback ---
+            # --- sample callback (fast path: only retain latest sample) ---
             self._sck_sample_count = 0
             self._sck_convert_fail = 0
+            self._sck_dropped = 0
+            self._sck_last_convert = 0.0
+            _sck_pending = {"sample": None, "id": 0}
+            _sck_pending_lock = threading.Lock()
+            _sck_new_sample = threading.Event()
+            _converter_running = threading.Event()
+            _converter_running.set()
 
             def _on_sample(sample_buffer):
-                if not self.macro_running:
+                if not self.macro_running or not _converter_running.is_set():
                     return
                 self._sck_sample_count += 1
-                try:
-                    frame = _sck_sample_to_bgr(sample_buffer)
-                except Exception as exc:
-                    self._sck_convert_fail += 1
-                    self.set_status(f"ScreenCaptureKit sample conversion failed: {exc}")
-                    print("ScreenCaptureKit sample conversion error:\n", traceback.format_exc())
-                    return
-                if frame is None:
-                    self._sck_convert_fail += 1
-                    return
-                self.capture_frame = frame
-                self.capture_id = self.capture_id + 1
+                # Retain by holding a Python reference; drop previous immediately.
+                with _sck_pending_lock:
+                    _sck_pending["sample"] = sample_buffer
+                    _sck_pending["id"] += 1
+                _sck_new_sample.set()
+
+            def _converter_loop():
+                last_seen = 0
+                while _converter_running.is_set() and self.macro_running:
+                    if not _sck_new_sample.wait(timeout=0.05):
+                        continue
+                    _sck_new_sample.clear()
+                    with _sck_pending_lock:
+                        sample = _sck_pending["sample"]
+                        sid = _sck_pending["id"]
+                        _sck_pending["sample"] = None
+                    if sample is None or sid == last_seen:
+                        continue
+                    last_seen = sid
+                    try:
+                        frame = _sck_sample_to_bgr(sample)
+                    except Exception as exc:
+                        self._sck_convert_fail += 1
+                        self.set_status(f"ScreenCaptureKit sample conversion failed: {exc}")
+                        print("ScreenCaptureKit sample conversion error:\n", traceback.format_exc())
+                        continue
+                    if frame is None:
+                        self._sck_convert_fail += 1
+                        continue
+                    # Give the consumer a stable copy so the scratch buffer can be reused.
+                    try:
+                        stable = np.ascontiguousarray(frame)
+                    except Exception:
+                        stable = frame.copy()
+                    h, w = stable.shape[:2]
+                    prev = getattr(self, "_sck_last_shape", None)
+                    if prev != (h, w):
+                        self._sck_last_shape = (h, w)
+                    self.capture_frame = stable
+                    self.capture_id = self.capture_id + 1
+                    self._sck_last_convert = time.monotonic()
+
+            converter = threading.Thread(target=_converter_loop, daemon=True, name="SCKConverter")
+            converter.start()
 
             output = _SCStreamOutput.alloc().initWithCallback_(_on_sample)
             self._sck_output = output  # keep delegate alive
@@ -4977,6 +5052,14 @@ class Api:
                     time.sleep(0.05)
 
         finally:
+            # Stop the converter thread first so it stops writing capture_frame.
+            try:
+                _converter_running.clear()
+                _sck_new_sample.set()
+                if 'converter' in locals():
+                    converter.join(timeout=1.0)
+            except Exception:
+                pass
             # Always stop a stream that was actually started, on every exit path.
             if stream is not None:
                 try:
@@ -5629,22 +5712,26 @@ class Api:
         self.middle_height = abs(fish_top - self.middle_top)
 
     def auto_download_yolo_model(self):
-        # Fill these in with your repo details
         REPO = "Solar-Fishing"
-        TAG = "yolo"  # or "latest"
+        TAG = "yolo"
 
-        # Direct download URLs for the 3 files
         files = [
             "Maelstrom.onnx",
             "Tryhard_Rod.onnx",
-            "Shake.onnx",
         ]
 
         base_url = f"https://github.com/{DEVELOPER}/{REPO}/releases/download/{TAG}"
 
         for filename in files:
             try:
-                current_yolo_path = os.path.join(CONFIGS_PATH, f"{filename.replace(".onnx", "")}", "model.onnx")
+                # Remove .onnx, replace underscores with spaces
+                folder_name = filename.replace(".onnx", "").replace("_", " ")
+                folder_path = os.path.join(CONFIGS_PATH, folder_name)
+                current_yolo_path = os.path.join(folder_path, "model.onnx")
+
+                # Create the folder if it doesn't exist
+                os.makedirs(folder_path, exist_ok=True)
+
                 url = f"{base_url}/{filename}"
                 self.set_status(f"Downloading {filename}...")
                 r = requests.get(url, stream=True, allow_redirects=True)
@@ -5654,7 +5741,9 @@ class Api:
                         f.write(chunk)
                 self.set_status(f"Saved {filename}")
             except Exception as e:
+                print(traceback.format_exc())
                 self.message_box_javascript(f"Error while downloading models: {e}")
+        self.set_status("All models downloaded successfully")
 
     def _preload_yolo_model(self):
         """Preload ONNX model at startup in main thread"""
@@ -6512,7 +6601,7 @@ class Api:
             self.session_start = time.time()
             # Reset session report UI for the new session
             try:
-                window.evaluate_js("window.updateSessionReport && window.updateSessionReport(0, 0, '—', '00:00:00')")
+                window.evaluate_js("window.updateSessionReport && window.updateSessionReport(0, 0, '—', '00:00:00', 0)")
                 window.evaluate_js("window.showSessionErrors && window.showSessionErrors([])")
             except Exception:
                 pass
@@ -6806,6 +6895,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     time.sleep(delay_after_casting)
                 # Shake
                 self.status_overlay.set_main_status(f"Shaking")
+                if self.capture_frame is None:
+                    self.status_overlay.set_main_status(f"Warning: self.capture_frame is None")
                 self.scan_delay = min(float(self.vars["shake_scan_delay"]), 0.2)
                 attempts = 0
                 while attempts <= shake_failsafe:
@@ -6852,6 +6943,10 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     time.sleep(animation_delay)
                 if self.macro_running == True:
                     self.status_overlay.set_main_status(f"Playing Bar Minigame ({special_rod})")
+                    if self.capture_frame is None:
+                        self.status_overlay.set_main_status(f"Warning: self.capture_frame is None")
+                    else:
+                        cv2.imwrite("debug_full.png", self.capture_frame)
                     if special_rod == "dreambreaker":
                         self._enter_minigame_dreambreaker()
                     elif special_rod == "bellona":
@@ -8439,7 +8534,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         self.catch_success = 0
         self.ever_out = False
         self.ever_note_out_high = False
-        pinion_note_ratio_2 = 0
         last_time = time.perf_counter()
         # Current Minigame Frame Tracking
         bar_size = 0
@@ -8456,15 +8550,14 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
         last_right_x = fish_center_x_relative + (fish_width * 0.15)
         last_bar_center = fish_center_x_relative
         last_bar_size = 0
-        last_error = 0
-        pinion_kd_multiplier = 0
+        detection_source = 0
         # Velocities & Mechanics
         bag_spam_cycle = 0
         color_check_bar_velocity = 0.0
         color_check_target_velocity = 0.0
-        bar_velocity = 0
         initial_target_gap = None
         last_valid_shape_name = "None"
+        cache_cycle = 0
         # YOLO check
         if fishing_mode == "yolo":
             if not self._load_yolo_model():
@@ -8508,7 +8601,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 if left_x is not None and right_x is not None:
                     bar_center = int((left_x + right_x) / 2)
                     bar_size = right_x - left_x
-                    self.status_overlay.set_line(1, "Detection Source: ", "Bar")
+                    self.status_overlay.set_line(1, "Detection Source: ", f"Bar ({detection_source})")
                 else:
                     bar_center = 0
                     bar_size = 0
@@ -8705,13 +8798,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             if fish_detected == False:
                 fish_x = last_fish_x
                 fish_detected = True
-            # Set Status
-            if bar_center is not None and last_bar_center is not None:
-                bar_velocity2 = round(bar_center - last_bar_center, 2)
-                self.status_overlay.set_line(2, "Bar Velocity: ", bar_velocity2)
-            else:
-                bar_velocity2 = 0
-                self.status_overlay.set_line(2, "", "")
             # Note Detection
             if special_rod == "pinion":
                 note_x, note_y = self.pixel_search_all(shake_img, "pinion_notes_color", "pinion_notes_tolerance")
@@ -8719,10 +8805,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     note_y_ratio = round(float(note_y / note_height), 2)
                     pinion_error = abs((bar_center - note_x) / fish_width)
                     required_note_y_ratio = min(abs(1 - pinion_error), 0.4)
-                    if note_y_ratio > required_note_y_ratio:
-                        pinion_kd_multiplier = 0
-                    else:
-                        pinion_kd_multiplier = pinion_error / 10
                     if note_y_ratio > pinion_note_ratio:
                         fish_x = note_x
                 else:
@@ -8733,7 +8815,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     last_right_x = right_x
                     last_bar_center = bar_center
                     last_bar_size = bar_size
-                self.status_overlay.set_line(4, "Note Ratio: ", f"{round(note_y_ratio, 2)}/{pinion_note_ratio_2}")
+                self.status_overlay.set_line(4, "Note Ratio: ", f"{round(note_y_ratio, 2)}/{pinion_note_ratio}")
                 # print("Note Ratio: ", note_y_ratio, " Pinion Ratio: ", pinion_note_ratio)
                 # print("Fish: ", fish_x, " Note: ", note_x)
             elif special_rod == "noiseform":
@@ -8868,7 +8950,6 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             time_delta = current_time - last_time
             if time_delta < 0.001:
                 time_delta = 0.001
-            bar_velocity = bar_center - last_bar_center
             # print("(left_x - last_left_x) / time_delta:", (left_x - last_left_x) / self.scan_delay)
             if fish_x is not None:
                 error = fish_x - bar_center
@@ -8879,8 +8960,16 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 control_signal = -30
             elif (fish_x > right_boundary):
                 control_signal = 30
+            elif detection_source == 2:
+                cache_cycle += 1
+                if cache_cycle == 2:
+                    cache_cycle = 0
+                if cache_cycle == 1:
+                    control_signal = 30
+                else:
+                    control_signal = -30
             else:
-                # Predictive: Predictive Controller With Linear Stopping Distance And Counter-thrust
+                # Predictive Controller With Linear Stopping Distance And Counter-thrust
                 # Init Failsafe
                 if color_check_bar_velocity is None:
                     color_check_bar_velocity = 0.0
@@ -8889,6 +8978,13 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                 # Missing Data Failsafe
                 if fish_x is None or bar_center is None:
                     control_signal = -30
+                # Status Overlay
+                if bar_center is not None and last_bar_center is not None:
+                    bar_velocity = round(bar_center - last_bar_center, 2)
+                    self.status_overlay.set_line(2, "Bar Velocity: ", f"{bar_velocity}/{round(time_delta, 2)}")
+                else:
+                    bar_velocity = 0
+                    self.status_overlay.set_line(2, "", "")
                 # Calculate Velocities
                 if last_bar_center is not None and last_fish_x is not None:
                     if time_delta > 0:
@@ -8946,6 +9042,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                             control_signal = 30
                 else:
                     control_signal = kp * error + kd * relative_velocity
+                    control_signal = max(-30, min(30, control_signal))
                     self.status_overlay.set_line(3, "Tracking:", "> (PD)" if control_signal > 0 else "< (PD)")
             # Mouse State
             if control_signal > 0:
@@ -8970,6 +9067,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             last_capture_id = self.capture_id
             time.sleep(self.scan_delay)
         return
+
 
     def stop_macro(self, text="Macro Stopped"):
         self.macro_running = False
@@ -9012,6 +9110,7 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
             if getattr(self, "session_start", 0) and getattr(self, "current_cycle", 0) > 0:
                 caught = int(getattr(self, "successful_catches", 0))
                 lost = max(0, int(self.current_cycle) - caught)
+                perfect = int(getattr(self, "perfect_catches", 0))
                 rate_pct = int(getattr(self, "catch_rate", 0.0) * 100)
                 duration = time.time() - float(self.session_start)
                 h = int(duration // 3600)
@@ -9023,7 +9122,8 @@ Please copy the error and report the bug:\\n{key_error_placeholder}{error_messag
                     + str(caught) + ", "
                     + str(lost) + ", "
                     + json.dumps(str(rate_pct) + "%") + ", "
-                    + json.dumps(time_str)
+                    + json.dumps(time_str) + ", "
+                    + str(perfect)
                     + ")"
                 )
                 window.evaluate_js(js)

@@ -23,7 +23,7 @@ jobs:
 
             - name: Build with PyInstaller
               run: |
-                  pyinstaller --onedir --windowed --icon="icon.icns" --strip "SolarFishing.py"
+                  pyinstaller --onedir --windowed --icon="icon.icns" --target-arch=arm64 --add-data "ui:ui" --add-data "images:images" --add-data "configs:configs" "SolarFishing.py"
 
             - name: Check dist contents
               run: |

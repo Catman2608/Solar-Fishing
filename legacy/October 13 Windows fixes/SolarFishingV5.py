@@ -670,7 +670,7 @@ def _sck_copy_bgra(pixel_addr):
 
         finally:
             cv.CVPixelBufferUnlockBaseAddress(pixel_addr, 1)
-    return np.empty((1, 1))
+    return None
 
 def _sck_copy_bgra_pyobjc(image_buffer):
     """PyObjC CoreVideo path. Base address exposes as_buffer; copy before unlock."""
@@ -698,7 +698,7 @@ def _sck_copy_bgra_pyobjc(image_buffer):
         finally:
             cv.CVPixelBufferUnlockBaseAddress(image_buffer, 0)
     else:
-        return np.empty((1, 1))
+        return None
 
 def _sck_ci_to_srgb_bgr(image_buffer):
     """Render a non-BGRA pixel buffer through CoreImage into sRGB BGR."""
@@ -744,7 +744,7 @@ def _sck_ci_to_srgb_bgr(image_buffer):
 
         return np.ascontiguousarray(frame)
 
-    return np.empty((1, 1))
+    return None
 
 def _sck_sample_to_bgr(sample_buffer):
     """ScreenCaptureKit sample -> contiguous sRGB BGR uint8.

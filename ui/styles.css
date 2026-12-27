@@ -246,11 +246,11 @@ input {
     border-bottom: 1px solid var(--border-card);
     color: var(--text-primary);
     -webkit-app-region: drag;
-    cursor: grab;
+    cursor: pointer;
 }
 
 .title-bar:active {
-    cursor: grabbing;
+    cursor: pointer;
 }
 
 .title-left {
@@ -441,8 +441,11 @@ input {
 #arrow-colors-container[hidden],
 #fish-colors-container[hidden],
 #pinion_notes-colors-container[hidden],
+#friends-colors-container[hidden],
 .special-rod-setting[hidden],
-.tranquility-profile-setting[hidden] {
+.tranquility-profile-setting[hidden],
+.line-mode-setting[hidden],
+.yolo-mode-setting[hidden] {
     display: none !important;
 }
 
@@ -1057,6 +1060,11 @@ select option {
     background: var(--text-primary);
     border: 0;
     box-shadow: 0 0 0 3px var(--focus-glow);
+    cursor: grab;
+}
+
+.slider-row .range-input::-webkit-slider-thumb:active {
+    cursor: grabbing;
 }
 
 .slider-row .range-input::-moz-range-track {
@@ -1072,6 +1080,11 @@ select option {
     background: linear-gradient(to right, var(--left-gradient), var(--right-gradient));
     border: 0;
     box-shadow: 0 0 0 3px var(--focus-glow);
+    cursor: grab;
+}
+
+.slider-row .range-input::-moz-range-thumb:active {
+    cursor: grabbing;
 }
 
 .slider-row .range-input:focus-visible {
@@ -1106,6 +1119,10 @@ select option {
 .slider-row .slider-value:focus {
     border-color: var(--accent-color);
     box-shadow: 0 0 0 3px var(--focus-glow);
+}
+
+.slider-row .slider-value:active {
+    border-color: var(--border-medium);
 }
 
 .arrow {

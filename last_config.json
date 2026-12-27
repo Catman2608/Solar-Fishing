@@ -1,38 +1,28 @@
 {
-    "last_config": "Requiem",
+    "last_config": "Tryhard Rod",
     "bar_areas": {
         "fish": {
-            "x": 0.29742083333333336,
-            "y": 0.8424664442326025,
-            "width": 0.4047,
-            "height": 0.014721067683508095
+            "x": 0.29167513227513225,
+            "y": 0.7722991561181435,
+            "width": 0.41581111111111113,
+            "height": 0.10827510548523207
         },
         "fish_1_bellona": null,
         "fish_2_bellona": null,
         "fish_tranquility": null,
         "friend": {
-            "x": 0.004600000000000001,
+            "x": 0.0046,
             "y": 0.9031,
             "width": 0.0355,
             "height": 0.08500000000000002
         },
         "totem": null,
-        "sovereign": {
-            "x": 0.2844,
-            "y": 0.9639880838894187,
-            "width": 0.4297,
-            "height": 0.0192
-        },
+        "sovereign": null,
         "noiseform": null,
         "lullaby": null,
         "stellarwave": null,
         "chat": null,
-        "backpack": {
-            "x": 0.3842,
-            "y": 0.8255999999999999,
-            "width": 0.2316,
-            "height": 0.1276
-        },
+        "backpack": null,
         "treasure_appraisal": null,
         "appraisal_hotbar": null,
         "enchantment": null,
@@ -46,8 +36,8 @@
     "tos_accepted": false,
     "roblox_bounds_cache": {
         "left": 0.0,
-        "top": 31.0,
-        "width": 1920.0,
-        "height": 1049.0
+        "top": 34.0,
+        "width": 1512.0,
+        "height": 948.0
     }
 }

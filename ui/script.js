@@ -161,15 +161,17 @@ function setStatus(message) {
     status.textContent = message;
 }
 
-function updateSessionReport(caught, lost, rate, timeStr) {
+function updateSessionReport(caught, lost, rate, timeStr, perfect) {
     const c = document.getElementById("session-caught");
     const l = document.getElementById("session-lost");
     const r = document.getElementById("session-rate");
     const t = document.getElementById("session-time");
+    const p = document.getElementById("session-perfect");
     if (c) c.textContent = String(caught);
     if (l) l.textContent = String(lost);
     if (r) r.textContent = rate;
     if (t) t.textContent = timeStr;
+    if (p) p.textContent = String(perfect != null ? perfect : 0);
 }
 window.updateSessionReport = updateSessionReport;
 
@@ -772,6 +774,7 @@ function updateFishingVisibility() {
     const fishingMode = (document.getElementById("fishing_mode") || {}).value || "color";
     const profile = (document.getElementById("special_rod") || {}).value || "default";
     const isLine = fishingMode === "line";
+    const isYolo = fishingMode === "yolo";
     const isPinion = profile === "pinion";
 
     const bar = document.getElementById("bar-colors-container");
@@ -779,6 +782,7 @@ function updateFishingVisibility() {
     const fish = document.getElementById("fish-colors-container");
     const pinion = document.getElementById("pinion_notes-colors-container");
     const tranquilityColors = document.getElementById("tranquility-color-options");
+    const detectionPanel = document.getElementById("detection-settings-panel");
 
     document.querySelectorAll(".tranquility-profile-setting").forEach((el) => {
         el.hidden = profile !== "tranquility";
@@ -790,32 +794,30 @@ function updateFishingVisibility() {
     if (pinion) pinion.hidden = !isPinion;
     if (tranquilityColors) tranquilityColors.hidden = profile !== "tranquility";
 
+    // Detection Settings panel only for Line or YOLO
+    if (detectionPanel) detectionPanel.hidden = !(isLine || isYolo);
+
+    // Minimum Line Density only for Line
+    document.querySelectorAll(".line-mode-setting").forEach((el) => {
+        el.hidden = !isLine;
+    });
+
+    // The 3 YOLO settings only for YOLO
+    document.querySelectorAll(".yolo-mode-setting").forEach((el) => {
+        el.hidden = !isYolo;
+    });
+
     if (typeof updateSpecialRods === "function") updateSpecialRods();
 }
 
 function updateSpecialRods() {
     const profile = (document.getElementById("special_rod") || {}).value || "default";
-    const fishingMode = (document.getElementById("fishing_mode") || {}).value || "color";
     const panel = document.getElementById("special-rods-panel");
     let anyVisible = false;
 
-    // Special rod profile settings
+    // Special rod profile settings (Pinion, Tranquility, Lullaby)
     document.querySelectorAll(".special-rod-setting").forEach((el) => {
         const match = el.dataset.profile === profile;
-        el.hidden = !match;
-        if (match) anyVisible = true;
-    });
-
-    // Line mode settings
-    document.querySelectorAll(".line-mode-setting").forEach((el) => {
-        const match = fishingMode === "line";
-        el.hidden = !match;
-        if (match) anyVisible = true;
-    });
-
-    // YOLO mode settings
-    document.querySelectorAll(".yolo-mode-setting").forEach((el) => {
-        const match = fishingMode === "yolo";
         el.hidden = !match;
         if (match) anyVisible = true;
     });

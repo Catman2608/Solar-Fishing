@@ -668,7 +668,7 @@ def _sck_copy_bgra(pixel_addr):
 
         finally:
             cv.CVPixelBufferUnlockBaseAddress(pixel_addr, 1)
-    return np.empty((1, 1))
+    return None
 
 def _sck_copy_bgra_pyobjc(image_buffer):
     """PyObjC CoreVideo path. Base address exposes as_buffer; copy before unlock."""
@@ -696,7 +696,7 @@ def _sck_copy_bgra_pyobjc(image_buffer):
         finally:
             cv.CVPixelBufferUnlockBaseAddress(image_buffer, 0)
     else:
-        return np.empty((1, 1))
+        return None
 
 def _sck_ci_to_srgb_bgr(image_buffer):
     """Render a non-BGRA pixel buffer through CoreImage into sRGB BGR."""
@@ -742,7 +742,7 @@ def _sck_ci_to_srgb_bgr(image_buffer):
 
         return np.ascontiguousarray(frame)
 
-    return np.empty((1, 1))
+    return None
 
 def _sck_sample_to_bgr(sample_buffer):
     """ScreenCaptureKit sample -> contiguous sRGB BGR uint8.
@@ -2449,10 +2449,10 @@ class Api:
             self.set_status(f"Key Listener error: {e}")
         # Store Screen Width And Height To Use Later
         self.SCREEN_WIDTH = SCREEN_WIDTH
-        self.SCREEN_HEIGHT = SCREEN_HEIGHT
+        SCREEN_HEIGHT = SCREEN_HEIGHT
         self.SCREEN_LEFT = SCREEN_LEFT
         self.SCREEN_TOP = SCREEN_TOP
-        self.SCREEN_SCALE = ((self.SCREEN_WIDTH / 1920) + (self.SCREEN_HEIGHT / 1080)) / 2
+        self.SCREEN_SCALE = ((self.SCREEN_WIDTH / 1920) + (SCREEN_HEIGHT / 1080)) / 2
         # Macro State
         self.macro_running = False
         self.macro_thread = None
@@ -3788,11 +3788,11 @@ class Api:
             width  = right - left
             height = bottom - top
         left2   = int(left * scale * self.SCREEN_WIDTH)
-        top2    = int(top * scale * self.SCREEN_HEIGHT)
+        top2    = int(top * scale * SCREEN_HEIGHT)
         right2  = int(right * scale * self.SCREEN_WIDTH)
-        bottom2 = int(bottom * scale * self.SCREEN_HEIGHT)
+        bottom2 = int(bottom * scale * SCREEN_HEIGHT)
         width2  = int(width * scale * self.SCREEN_WIDTH)
-        height2 = int(height * scale * self.SCREEN_HEIGHT)
+        height2 = int(height * scale * SCREEN_HEIGHT)
         return left2, top2, right2, bottom2, width2, height2
 
     def _get_default_areas(self, area):
@@ -3964,7 +3964,7 @@ class Api:
                 height = 0
             if width <= 0 or height <= 0:
                 width = int(self.SCREEN_WIDTH * get_scale_factor())
-                height = int(self.SCREEN_HEIGHT * get_scale_factor())
+                height = int(SCREEN_HEIGHT * get_scale_factor())
             config.setWidth_(width)
             config.setHeight_(height)
             # kCVPixelFormatType_32BGRA
