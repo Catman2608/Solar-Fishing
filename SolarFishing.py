@@ -1601,6 +1601,11 @@ class AreaSelector:
         0,0 = left/top of the cached Roblox bounds; 1,1 = width/height of the Roblox bounds.
         Also caches the Roblox window coordinates used for the conversion.
         Called from JS on Esc / F6 / beforeunload so changes are always written back.
+
+        Boxes may arrive either as:
+        * canvas pixel coordinates (normal path), or
+        * already-normalized 0..1 ratios (e.g. beforeunload firing before the
+            pixel scaling is applied).  Those must NOT be divided a second time.
         """
         if not isinstance(areas, dict):
             areas = {}
@@ -1628,20 +1633,44 @@ class AreaSelector:
             "height": r_h,
         }
         self.parent_app.roblox_bounds = dict(self.parent_app.roblox_bounds_cache)
+
+        def _looks_normalized(box):
+            """True when all four values are already 0..1 ratios.
+
+            Canvas-pixel boxes are hundreds/thousands of pixels wide, so a box whose
+            width/height are both <= 1 is unambiguously a ratio, even if x/y sit
+            slightly outside [0, 1] because of a maximized-window border.
+            """
+            try:
+                w = float(box.get("width", box.get("w", 0)))
+                h = float(box.get("height", box.get("h", 0)))
+            except (TypeError, ValueError):
+                return False
+            # Sub-pixel widths/heights cannot be a real pixel box.
+            return 0 < w <= 1 and 0 < h <= 1
+
         for name, box in areas.items():
             if name not in self._areas or not isinstance(box, dict):
                 continue
 
-            # Canvas pixels → absolute screen position (undo menu offset on Y)
-            abs_x = float(box.get("x", 0))
-            abs_y = float(box.get("y", 0)) + menu_offset_logical
-            abs_w = float(box.get("width", box.get("w", 0)))
-            abs_h = float(box.get("height", box.get("h", 0)))
-            # Convert absolute → relative to cached Roblox window
-            rel_x = (abs_x - r_left) / r_w if r_w > 0 else 0.0
-            rel_y = (abs_y - r_top) / r_h if r_h > 0 else 0.0
-            rel_w = abs_w / r_w if r_w > 0 else 0.0
-            rel_h = abs_h / r_h if r_h > 0 else 0.0
+            if _looks_normalized(box):
+                # Already normalized 0..1 relative to the Roblox window — keep as-is.
+                rel_x = float(box.get("x", 0) or 0)
+                rel_y = float(box.get("y", 0) or 0)
+                rel_w = float(box.get("width", box.get("w", 0)) or 0)
+                rel_h = float(box.get("height", box.get("h", 0)) or 0)
+            else:
+                # Canvas pixels → absolute screen position (undo menu offset on Y)
+                abs_x = float(box.get("x", 0))
+                abs_y = float(box.get("y", 0)) + menu_offset_logical
+                abs_w = float(box.get("width", box.get("w", 0)))
+                abs_h = float(box.get("height", box.get("h", 0)))
+                # Convert absolute → relative to cached Roblox window
+                rel_x = (abs_x - r_left) / r_w if r_w > 0 else 0.0
+                rel_y = (abs_y - r_top) / r_h if r_h > 0 else 0.0
+                rel_w = abs_w / r_w if r_w > 0 else 0.0
+                rel_h = abs_h / r_h if r_h > 0 else 0.0
+
             self._areas[name] = {
                 "x": rel_x,
                 "y": rel_y,

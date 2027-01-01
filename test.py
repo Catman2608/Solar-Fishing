@@ -1090,73 +1090,336 @@ def open_base_folder(folder=EDITABLE_PATH):
         subprocess.run(["open", folder])
     else:  # Linux
         subprocess.run(["xdg-open", folder])
-class StatusOverlay:
-    # Prevent Pywebview From Walking This Object When The Main Api Is Js_Api.
-    # Statusoverlay.Show() Runs During Api.__Init__, So Overlay_Window Is A Live
-    # Window By The Time Create_Window(..., Js_Api=Api) Runs — That Is What
-    # Produced Status_Overlay.Overlay_Window.Native.Accessibilityobject.Bounds
-    # recursion and the WebView2 "must be accessed from the UI thread" errors.
+# Central Area Definitions.  To Add A New Selectable Area:
+# 1. Add An Entry Below (Key, Color, Label, Default Ratios 0-1).
+# 2. That'S It — Selector Ui, Save/Load, Defaults, And The Show/Hide Menu
+#      all pick it up automatically.  Use get_areas("your_key") later if needed.
+AREA_CONFIG = {
+    "fish": {
+        "color": "#00beff",
+        "label": "Fish Box",
+        "default": {"x": 0.2844, "y": 0.8377, "width": 0.4297, "height": 0.0376},
+    },
+    "fish_1_bellona": {
+        "color": "#00beff",
+        "label": "Fish Box 1 (Bellona)",
+        "default": {"x": 0.0817, "y": 0.8488, "width": 0.3953, "height": 0.0404},
+    },
+    "fish_2_bellona": {
+        "color": "#ff9b00",
+        "label": "Fish Box 2 (Bellona)",
+        "default": {"x": 0.5140, "y": 0.8488, "width": 0.3953, "height": 0.0404},
+    },
+    "fish_tranquility": {
+        "color": "#00beff",
+        "label": "Fish Box (Tranquility)",
+        "default": {"x": 0.3119, "y": 0.1969, "width": 0.377, "height": 0.6561},
+    },
+    "friend": {
+        "color": "#ffed00",
+        "label": "Friend Box (Fish End)",
+        "default": {"x": 0.0046, "y": 0.9031, "width": 0.0355, "height": 0.085},
+    },
+    "totem": {
+        "color": "#00de07",
+        "label": "Totem Box (Day/Night)",
+        "default": {"x": 0.9493, "y": 0.8687, "width": 0.0234, "height": 0.0509},
+    },
+    "sovereign": {
+        "color": "#d994ff",
+        "label": "Sovereign Box (Bar)",
+        "default": {"x": 0.2844, "y": 0.8515, "width": 0.4297, "height": 0.0192},
+    },
+    "noiseform": {
+        "color": "#ff9b00",
+        "label": "Noiseform Box (Shapes)",
+        "default": {"x": 0.4222, "y": 0.3686, "width": 0.2056, "height": 0.2873},
+    },
+    "lullaby": {
+        "color": "#7b00ff",
+        "label": "Lullaby Box (Above Fish)",
+        "default": {"x": 0.4222, "y": 0.7327, "width": 0.1556, "height": 0.1415},
+    },
+    "stellarwave": {
+        "color": "#19ff5f",
+        "label": "Stellarwave Melody Box (Above Fish)",
+        "default": {"x": 0.3359, "y": 0.7515, "width": 0.3286, "height": 0.0423},
+    },
+    "chat": {
+        "color": "#ff008c",
+        "label": "Chat Box",
+        "default": {"x": 0.0030, "y": 0.0683, "width": 0.2536, "height": 0.3323},
+    },
+    "backpack": {
+        "color": "#007cb5",
+        "label": "Backpack Box",
+        "default": {"x": 0.3842, "y": 0.8256, "width": 0.2316, "height": 0.1276},
+    },
+    "treasure_appraisal": {
+        "color": "#df0000",
+        "label": "Treasure Appraisal Box (Grid)",
+        "default": {"x": 0.3343, "y": 0.4156, "width": 0.3385, "height": 0.1629},
+    },
+    "appraisal_hotbar": {
+        "color": "#00beff",
+        "label": "Hotbar Box (Appraisal)",
+        "default": {"x": 0.5529, "y": 0.8905, "width": 0.0373, "height": 0.0619},
+    },
+    "enchantment": {
+        "color": "#ffed00",
+        "label": "Enchantment Box (Text)",
+        "default": {"x": 0.3061, "y": 0.3932, "width": 0.3649, "height": 0.1674},
+    },
+    "angler_quest": {
+        "color": "#00de07",
+        "label": "Quest Box (Angler)",
+        "default": {"x": 0.0139, "y": 0.5006, "width": 0.2316, "height": 0.1276},
+    },
+}
+# Display / Iteration Order (Also Used For Numberkey Toggles 1-9 In The Selector)
+AREA_ORDER = list(AREA_CONFIG.keys())
+class YOLOOnnx:
+    """Lightweight YOLO inference using OpenCV DNN and ONNX models.
+    Compatible with the subset of Ultralytics API used by this application.
+    Expects YOLOv8-style ONNX models exported with imgsz=640.
+    """
+
+    def __init__(self, model_path, input_size=640, class_names=None, iou_threshold=0.45):
+        self.net = cv2.dnn.readNetFromONNX(model_path)
+        self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+        self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+        self.input_size = input_size
+        self.class_names = class_names or ["icon", "bar"]
+        self.iou_threshold = iou_threshold
+        self.names = {i: name for i, name in enumerate(self.class_names)}
+
+    def _letterbox(self, image):
+        """Resize and pad image to input_size x input_size keeping aspect ratio."""
+        h, w = image.shape[:2]
+        scale = min(self.input_size / w, self.input_size / h)
+        new_w = int(round(w * scale))
+        new_h = int(round(h * scale))
+        resized = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+        canvas = np.full((self.input_size, self.input_size, 3), 114, dtype=np.uint8)
+        pad_x = (self.input_size - new_w) // 2
+        pad_y = (self.input_size - new_h) // 2
+        canvas[pad_y:pad_y + new_h, pad_x:pad_x + new_w] = resized
+        return canvas, scale, pad_x, pad_y
+
+    def _yolo_rows(self, output):
+        """Normalize YOLO output to (N, 4+nc) rows."""
+        preds = output[0] if isinstance(output, (list, tuple)) else output
+        if preds.ndim == 3:
+            preds = preds[0]
+        # Transpose if channels-first (4+nc, N)
+        if preds.shape[0] < preds.shape[1]:
+            preds = preds.T
+        return preds
+
+    def predict(self, img_bgr, conf=0.5, verbose=False):
+        """Run inference and return results compatible with the existing parsing code."""
+        # Settings/GUI values arrive as strings; normalize once so comparisons and NMS work.
+        try:
+            conf = float(conf)
+        except (TypeError, ValueError):
+            conf = 0.5
+        orig_h, orig_w = img_bgr.shape[:2]
+        input_img, scale, pad_x, pad_y = self._letterbox(img_bgr)
+
+        blob = cv2.dnn.blobFromImage(
+            input_img, 1 / 255.0, (self.input_size, self.input_size),
+            swapRB=True, crop=False
+        )
+        self.net.setInput(blob)
+        outputs = self.net.forward()
+        rows = self._yolo_rows(outputs)
+
+        boxes = []
+        scores = []
+        class_ids = []
+
+        for row in rows:
+            class_scores = row[4:]
+            if len(class_scores) == 0:
+                continue
+            class_id = int(np.argmax(class_scores))
+            score = float(class_scores[class_id])
+            if score < conf:
+                continue
+
+            cx, cy, bw, bh = row[:4]
+            # Convert from letterboxed coordinates back to original image
+            x1 = (cx - bw / 2 - pad_x) / scale
+            y1 = (cy - bh / 2 - pad_y) / scale
+            x2 = (cx + bw / 2 - pad_x) / scale
+            y2 = (cy + bh / 2 - pad_y) / scale
+
+            # Clip to image bounds
+            x1 = max(0, min(x1, orig_w - 1))
+            y1 = max(0, min(y1, orig_h - 1))
+            x2 = max(0, min(x2, orig_w - 1))
+            y2 = max(0, min(y2, orig_h - 1))
+
+            boxes.append([x1, y1, x2 - x1, y2 - y1])  # xywh for NMS
+            scores.append(score)
+            class_ids.append(class_id)
+
+        # Apply NMS
+        indices = cv2.dnn.NMSBoxes(boxes, scores, conf, self.iou_threshold)
+        if len(indices) == 0:
+            detections = []
+        else:
+            indices = np.array(indices).reshape(-1)
+            detections = []
+            for i in indices:
+                x, y, w, h = boxes[i]
+                xyxy = np.array([x, y, x + w, y + h], dtype=np.float32)
+                detections.append(_DetectionBox(xyxy, class_ids[i]))
+
+        return [_Results(detections, self.names)]
+
+
+class _DetectionBox:
+    """Minimal box object compatible with existing code that does box.xyxy[0].cpu().numpy() and box.cls[0]."""
+    def __init__(self, xyxy, cls_id):
+        self._xyxy = xyxy
+        self.cls = [cls_id]
+
+    @property
+    def xyxy(self):
+        # Return a list containing a dummy tensor-like object
+        return [_DummyTensor(self._xyxy)]
+
+
+class _DummyTensor:
+    """Dummy to support .cpu().numpy() chain."""
+    def __init__(self, arr):
+        self.arr = arr
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return self.arr
+
+
+class _Results:
+    """Minimal results object with .boxes and .names."""
+    def __init__(self, boxes, names):
+        self.boxes = boxes
+        self.names = names
+class AreaSelector:
+    # Do not expose to JS API — holds pywebview Window (native.AccessibilityObject recursion / WebView2 COM).
     _serializable = False
-    HTML_FILE = os.path.join(UI_PATH, "status_overlay.html")
+    HTML_FILE = os.path.join(UI_PATH, "area_selector.html")
     def __init__(self, parent_app):
         self.parent_app = parent_app
-        self._overlay_window = None
+        self.overlay_window = None  
         self._open = False
         self._visible = False
-        # Track Active Viewport Geometry
-        # (Logical Points For Pywebview)
+        self._areas = {}
+        self._visible_areas = {}
+        self._screen_capture = None
+        self._screenshot_b64 = None
+        self._page_ready = False
+        self._pending_js = []
+        # Track active viewport geometry (logical points for pywebview)
         self.left = 0
         self.top = 0
         self.width = 0
         self.height = 0
     def _to_window_coords(self, left, top, width, height):
         """
-        Convert physical-pixel geometry into logical points
-        for pywebview.
-        On Windows scale is usually 1.
-        On macOS Retina it is typically 2.0.
+        Convert physical-pixel geometry (from _get_areas / capture) into the
+        logical points pywebview expects for window x/y/width/height.
+        On Windows scale is always 1; on macOS Retina it is typically 2.0.
+        Also clamps width/height so a bad (e.g. post-reset) size cannot make
+        the overlay cover the entire screen or exceed monitor bounds.
         """
         scale = get_scale_factor()
         if scale <= 0:
             scale = 1.0
-        left = int(left / scale)
-        top = int(top / scale)
-        width = max(1, int(width / scale))
-        height = max(1, int(height / scale))
-        # Clamp Window Dimensions To Screen Bounds
-        screen_w = max(1, SCREEN_WIDTH)
-        screen_h = max(1, SCREEN_HEIGHT)
+        left = int(left)
+        top = int(top)
+        width = max(1, int(width))
+        height = max(1, int(height))
+        # SCREEN_* are physical pixels; window geometry is in logical points.
+        screen_w = max(1, int(SCREEN_WIDTH * scale))
+        screen_h = max(1, int(SCREEN_HEIGHT * scale))
         width = min(width, screen_w)
         height = min(height, screen_h)
         left = max(0, min(left, max(0, screen_w - width)))
         top = max(0, min(top, max(0, screen_h - height)))
         return left, top, width, height
 
-    def show(self, left, top, width, height):
+    def show(self):
+        """Creates and displays the transparent frameless overlay window.
+        Arguments are physical-pixel screen coordinates (same space as _get_areas / capture_frame). They are converted to logical points
+        for pywebview.
         """
-        Creates and displays the status overlay window.
-        Arguments are physical-pixel screen coordinates.
-        """
-        left, top, width, height = self._to_window_coords(left, top, width, height)
-        if self._open and self._overlay_window:
+        # Position below the macOS menu area; use physical pixels because
+        # _to_window_coords converts its geometry to logical window points.
+        scale = get_scale_factor()
+        if scale <= 0:
+            scale = 1.0
+        macos_offset = int(round(get_macos_menu_offset()))
+        left, top, width, height = self._to_window_coords(0, macos_offset, SCREEN_WIDTH, max(1, SCREEN_HEIGHT - macos_offset))
+        if self._open and self.overlay_window:
+            # If already open, shift/resize it instead of duplicating
             self.resize(left, top, width, height, already_logical=True)
             return
 
+        self._page_ready = False
+        self._pending_js = []
+        self._screen_capture = self._capture_and_crop()
+        self._screenshot_b64 = self._encode_screenshot(self._screen_capture)
+        self._view_w = float(width)
+        self._view_h = float(height)
         self.left = left
         self.top = top
         self.width = width
         self.height = height
-        self._overlay_window = webview.create_window("Status Overlay", url=self.HTML_FILE, transparent=False, frameless=True, easy_drag=False, on_top=True, resizable=False, focus=False, width=self.width, height=self.height, x=self.left, y=self.top, background_color="#000000", min_size=(0.1 * SCREEN_WIDTH, 0.1 * SCREEN_HEIGHT))
+        # Thin js_api only. Do not pass self — it holds the pywebview Window,
+        # and pywebview walks that into AccessibilityObject.Bounds recursion.
+        outer = self
+        class _AreaSelectorApi:
+            def window_ready(self, win_x, win_y, width=None, height=None):
+                return outer.window_ready(win_x, win_y, width, height)
+
+            def get_screenshot_data(self):
+                return outer.get_screenshot_data()
+
+            def save_areas(self, areas):
+                return outer.save_areas(areas)
+
+        self.overlay_window = webview.create_window("Area Selector", self.HTML_FILE, js_api=_AreaSelectorApi(), transparent=False, 
+                                                    frameless=True, easy_drag=False, on_top=True, resizable=False, focus=True, 
+                                                    width=self.width, height=self.height, x=self.left, y=self.top, background_color="#000000", 
+                                                    min_size=(10, 10))
         self._open = True
         self._visible = True
-        self._overlay_window.events.closed += self._on_closed
+        self.overlay_window.events.closed += self._on_closed
+        if sys.platform == "win32":
+            def maximize_area_selector():
+                try:
+                    hwnd = _get_hwnd(self.overlay_window)
+                    if hwnd:
+                        user32.ShowWindow(wintypes.HWND(hwnd), SW_MAXIMIZE)
+                except Exception as e:
+                    try:
+                        self.parent_app.set_status("Failed to maximize area selector:", e)
+                    except Exception:
+                        pass
+
+            self.overlay_window.events.shown += maximize_area_selector
     def hide(self):
+        """Destroys the current window instance completely.
+        Clear _open BEFORE destroy so concurrent minigame threads that still
+        call clear()/draw()/_eval skip the disposed WebView2 and avoid
+        ObjectDisposedException (logged by pywebview as 'Error occurred in script').
+        Destroy is scheduled off the JS-API thread to avoid pywebview deadlock.
         """
-        Destroys the current window instance completely.
-        Scheduled so hide() from stop_macro / main-window close cannot
-        deadlock the pywebview GUI thread.
-        """
-        win = self._overlay_window
+        win = self.overlay_window
         if not win or not self._open:
             self._open = False
             self._visible = False
@@ -1164,13 +1427,135 @@ class StatusOverlay:
 
         self._open = False
         self._visible = False
-        self._overlay_window = None
+        self.overlay_window = None
         _schedule_webview_destroy(win, after=self._on_closed)
-    def resize(self, left, top, width, height, already_logical=False):
+    def window_ready(self, win_x, win_y, width=None, height=None):
+        """JS signals the page is ready — record CSS client size and push screenshot.
+        width/height are window.innerWidth / innerHeight (CSS pixels). Using
+        these for box conversion fixes the off-screen drawing that happens
+        when display scale ≠ 100% and SCREEN_* (physical) ≠ canvas size.
         """
-        Resizes and moves the window dynamically.
-        By default arguments are physical pixels.
-        Pass already_logical=True when already converted.
+        try:
+            if width is not None and height is not None:
+                w = float(width)
+                h = float(height)
+                if w > 0 and h > 0:
+                    self._view_w = w
+                    self._view_h = h
+        except (TypeError, ValueError):
+            pass
+
+        if self._screenshot_b64 and self.overlay_window and self._open:
+            # Inject Via A Short Data Reference; Js Stores It And Draws.
+            try:
+                # Pass As Return Value Of A Dedicated Getter Instead Of
+                # Embedding A Huge String In Evaluate_Js When Possible.
+                self.overlay_window.evaluate_js("window.__applyScreenshot && window.__applyScreenshot()")
+            except Exception:
+                pass
+
+        self._page_ready = True
+        self._flush_pending_js()
+        return None
+
+    def update(self, areas_dict, data):
+        self.clear()
+        scale = get_scale_factor() or 1.0
+        if scale <= 0:
+            scale = 1.0
+        menu_offset_pixels = int(round(get_macos_menu_offset() * scale))
+        self._visible_areas = {}
+        visible_areas = []
+        automation_mode = data["automation_mode"]
+        special_rod = data["special_rod"]
+        if automation_mode == "fishing":
+            if special_rod == "bellona":
+                visible_areas.append("fish_1_bellona")
+                visible_areas.append("fish_2_bellona")
+            elif special_rod == "tranquility":
+                visible_areas.append("fish_tranquility")
+            else:
+                visible_areas.append("fish")
+            if data["detection_method"] == "friend_area" or data["restart_method"] == "friend_area":
+                visible_areas.append("friend")
+            if data["auto_totem"] == True:
+                visible_areas.append("totem")
+            if data["hunt_detect"] == True:
+                visible_areas.append("chat")
+            if data["sovereign_recharge"] == True:
+                visible_areas.append("sovereign")
+            if special_rod == "noiseform":
+                visible_areas.append("noiseform")
+            elif special_rod == "lullaby":
+                visible_areas.append("lullaby")
+            elif special_rod == "stellarwave":
+                visible_areas.append("stellarwave")
+        elif automation_mode == "appraisal":
+            visible_areas.append("appraisal_hotbar")
+        elif automation_mode == "treasure_appraisal":
+            visible_areas.append("treasure_appraisal")
+        elif automation_mode == "enchant":
+            visible_areas.append("enchantment")
+        elif automation_mode == "angler":
+            visible_areas.append("angler_quest")
+        if automation_mode == "angler" or data["sovereign_recharge"] == True:
+            visible_areas.append("backpack")
+        for name in AREA_ORDER:
+            area_data = (areas_dict or {}).get(name)
+            if not isinstance(area_data, dict):
+                # Unset: treat default as relative to the current Roblox window
+                default = dict(AREA_CONFIG[name]["default"])
+                try:
+                    area_data = self.parent_app._map_relative_area_to_screen(default)
+                except Exception:
+                    area_data = default
+            color = AREA_CONFIG[name]["color"]
+            label = AREA_CONFIG[name].get("label", name)
+            self._areas[name] = self.pixels_to_ratios(area_data)
+            # Now draw the areas
+            if name in visible_areas:
+                self._visible_areas[name] = {"color": color, "label": label}
+        # Convert ratios to logical canvas coordinates (CSS pixels).
+        # SCREEN_WIDTH/HEIGHT are logical; menu_offset_pixels is physical and
+        # must be converted to logical before subtracting from the canvas y.
+        menu_offset_logical = menu_offset_pixels / scale
+        boxes = {}
+        for name, style in self._visible_areas.items():
+            area = self._areas[name]
+            boxes[name] = {
+                "x": area["x"] * SCREEN_WIDTH,
+                "y": area["y"] * SCREEN_HEIGHT - menu_offset_logical,
+                "width": area["width"] * SCREEN_WIDTH,
+                "height": area["height"] * SCREEN_HEIGHT,
+                **style,
+            }
+        self._eval(f"window.fishOverlay && window.fishOverlay.setBoxes({json.dumps(boxes)})")
+        # Draw cyan outline of the detected Roblox window (or full screen fallback)
+        roblox = getattr(self.parent_app, "roblox_bounds", None)
+        if roblox and isinstance(roblox, dict):
+            try:
+                left = float(roblox.get("left", 0) or 0)
+                top = float(roblox.get("top", 0) or 0)
+                width = float(roblox.get("width", 0) or 0)
+                height = float(roblox.get("height", 0) or 0)
+                # Same coordinate space as the area boxes (logical CSS pixels)
+                roblox_js = {
+                    "x": left,
+                    "y": top - menu_offset_logical,
+                    "width": width,
+                    "height": height,
+                    "color": "#00FFFF",
+                    "label": "Roblox",
+                }
+                self._eval(f"window.fishOverlay && window.fishOverlay.setRobloxRect({json.dumps(roblox_js)})")
+            except Exception:
+                self._eval("window.fishOverlay && window.fishOverlay.setRobloxRect(null)")
+        else:
+            self._eval("window.fishOverlay && window.fishOverlay.setRobloxRect(null)")
+    def resize(self, left, top, width, height, already_logical=False):
+        """Resizes and moves the window dynamically if it exists.
+        By default arguments are physical pixels (same as show()).
+        Pass already_logical=True when the caller has already converted them.
         """
         if not already_logical:
             left, top, width, height = self._to_window_coords(left, top, width, height)
@@ -1178,67 +1563,701 @@ class StatusOverlay:
         self.top = top
         self.width = width
         self.height = height
-        if self._overlay_window and self._open:
+        if self.overlay_window and self._open:
             try:
-                self._overlay_window.move(self.left, self.top)
-                self._overlay_window.resize(self.width, self.height)
+                self.overlay_window.move(self.left, self.top)
+                self.overlay_window.resize(self.width, self.height)
             except Exception:
+                # Window may already be disposed (race with stop_macro / hide)
                 self._open = False
-                self._overlay_window = None
-    def set_title(self, title):
-        """
-        Updates the overlay title.
-        """
-        self._eval(f"window.statusOverlay && " f"window.statusOverlay.setTitle(" f"{json.dumps(str(title))})")
-    def set_main_status(self, status):
-        """
-        Updates the main process/status label.
-        """
-        self._eval(f"window.statusOverlay && " f"window.statusOverlay.setMainStatus(" f"{json.dumps(str(status))})")
-    def set_line(self, number, label, value):
-        """
-        Updates one of the four status lines.
-        number must be 1, 2, 3, or 4.
-        """
-        if number not in (1, 2, 3, 4):
-            raise ValueError("Status line number must be 1, 2, 3, or 4")
+                self.overlay_window = None
+    def pixels_to_ratios(self, area):
+        """Convert pixels to ratios by dividing values by screen width and height"""
+        if not isinstance(area, dict):
+            return {"x": 0.0, "y": 0.0, "width": 0.0, "height": 0.0}
 
-        self._eval(f"window.statusOverlay && " f"window.statusOverlay.setLine(" f"{number}, " f"{json.dumps(str(label))}, " f"{json.dumps(str(value))})")
-    def set_status(self, title, main_status, line1, line2, line3, line4=None):
-        """
-        Updates the entire status overlay.
-        Each line should be a (label, value) tuple.
-        line4 is optional.
-        """
-        self.set_title(title)
-        self.set_main_status(main_status)
-        self.set_line(1, line1[0], line1[1])
-        self.set_line(2, line2[0], line2[1])
-        self.set_line(3, line3[0], line3[1])
-        if line4 is not None:
-            self.set_line(4, line4[0], line4[1])
+        values = {
+            "x": float(area.get("x", 0)),
+            "y": float(area.get("y", 0)),
+            "width": float(area.get("width", area.get("w", 0))),
+            "height": float(area.get("height", area.get("h", 0))),
+        }
+        if any(abs(values[key]) > 1 for key in values):
+            values["x"] /= SCREEN_WIDTH
+            values["y"] /= SCREEN_HEIGHT
+            values["width"] /= SCREEN_WIDTH
+            values["height"] /= SCREEN_HEIGHT
+        return values
+
     def clear(self):
+        """Clears rendering elements inside the web view context."""
+        self._eval("window.fishOverlay && window.fishOverlay.clear()")
+    def get_screenshot_data(self):
+        """Return the data-URL of the frozen (menu-bar-cropped) screenshot."""
+        return self._screenshot_b64 or ""
+
+    def save_areas(self, areas):
+        """Persist the current canvas boxes as ratios relative to the Roblox window.
+        0,0 = left/top of the cached Roblox bounds; 1,1 = width/height of the Roblox bounds.
+        Also caches the Roblox window coordinates used for the conversion.
+        Called from JS on Esc / F6 / beforeunload so changes are always written back.
         """
-        Resets the status overlay to its default state.
+        if not isinstance(areas, dict):
+            areas = {}
+        scale = get_scale_factor() or 1.0
+        if scale <= 0:
+            scale = 1.0
+        # menu_offset is stored/used in logical units to match the canvas and
+        # SCREEN_WIDTH/HEIGHT (which are logical).
+        menu_offset_logical = get_macos_menu_offset()
+        # Detect and cache the Roblox window bounds (falls back to full screen)
+        try:
+            roblox = self.parent_app.detect_roblox()
+        except Exception:
+            roblox = {"left": 0, "top": 0, "width": SCREEN_WIDTH, "height": SCREEN_HEIGHT}
+        r_left = float(roblox.get("left", 0) or 0)
+        r_top = float(roblox.get("top", 0) or 0)
+        r_w = float(roblox.get("width", 0) or 0)
+        r_h = float(roblox.get("height", 0) or 0)
+        if r_w < 10 or r_h < 10:
+            r_left, r_top, r_w, r_h = 0.0, 0.0, float(SCREEN_WIDTH), float(SCREEN_HEIGHT)
+        self.parent_app.roblox_bounds_cache = {
+            "left": r_left,
+            "top": r_top,
+            "width": r_w,
+            "height": r_h,
+        }
+        self.parent_app.roblox_bounds = dict(self.parent_app.roblox_bounds_cache)
+        for name, box in areas.items():
+            if name not in self._areas or not isinstance(box, dict):
+                continue
+
+            # Canvas pixels → absolute screen position (undo menu offset on Y)
+            abs_x = float(box.get("x", 0))
+            abs_y = float(box.get("y", 0)) + menu_offset_logical
+            abs_w = float(box.get("width", box.get("w", 0)))
+            abs_h = float(box.get("height", box.get("h", 0)))
+            # Convert absolute → relative to cached Roblox window
+            rel_x = (abs_x - r_left) / r_w if r_w > 0 else 0.0
+            rel_y = (abs_y - r_top) / r_h if r_h > 0 else 0.0
+            rel_w = abs_w / r_w if r_w > 0 else 0.0
+            rel_h = abs_h / r_h if r_h > 0 else 0.0
+            self._areas[name] = {
+                "x": rel_x,
+                "y": rel_y,
+                "width": rel_w,
+                "height": rel_h,
+            }
+            self.parent_app.bar_areas[name] = dict(self._areas[name])
+        self.parent_app.save_misc_settings()
+        try:
+            self.parent_app.set_status(f"Areas saved relative to Roblox ({int(r_left)}, {int(r_top)}, {int(r_w)}×{int(r_h)})")
+        except Exception:
+            pass
+
+        self.hide()
+    def request_save_and_close(self):
+        """Ask the page to persist its current boxes before closing."""
+        if not self._open or not self.overlay_window:
+            return
+
+        if not self._page_ready:
+            self.hide()
+            return
+
+        self.overlay_window.evaluate_js("window.fishOverlay && window.fishOverlay.saveAndClose()")
+    def draw(self, x1, y1, x2, y2, color, show_bar_center=False, label=""):
+        """Evaluates JS drawing contexts based on calculations inside the viewport.
+        bar_center / box_size / canvas_offset are in physical pixels relative to
+        the fish capture region; they are converted to logical CSS pixels for
+        the overlay canvas (which matches the logical window size).
         """
-        self._eval("window.statusOverlay && " "window.statusOverlay.clear()")
+        # Ensure the overlay exists before trying to execute scripts on it
+        if not self._open or not self.overlay_window:
+            return
+
+        scale = get_scale_factor()
+        if scale <= 0:
+            scale = 1.0
+        shape = {
+            "x1": int(x1 / scale),
+            "y1": int(y1 / scale),
+            "x2": int(x2 / scale),
+            "y2": int(y2 / scale),
+            "color": str(color),
+            "show_bar_center": bool(show_bar_center),
+            "label": str(label or "")
+        }
+        self._eval(f"window.fishOverlay && window.fishOverlay.draw({json.dumps(shape)})")
     def _eval(self, script):
-        """
-        Safely executes JavaScript within the WebView.
-        Prevents calls against a WebView that has already been destroyed.
-        """
-        if not (self._overlay_window and self._open):
+        """Safely executes JavaScript strings within the running window environment.
+        Calls made before the page is ready are queued — evaluate_js during
+        create_window can fail and must not tear the overlay down (that was dropping the screenshot)."""
+        if not (self.overlay_window and self._open):
+            return
+
+        if not self._page_ready:
+            self._pending_js.append(script)
             return
 
         try:
-            self._overlay_window.evaluate_js(script)
+            self.overlay_window.evaluate_js(script)
         except Exception:
-            self._open = False
-            self._overlay_window = None
+            # Page may not be attached yet; keep the window and retry later.
+            self._pending_js.append(script)
+    def _flush_pending_js(self):
+        if not (self.overlay_window and self._open and self._page_ready):
+            return
+
+        pending = self._pending_js
+        self._pending_js = []
+        for script in pending:
+            try:
+                self.overlay_window.evaluate_js(script)
+            except Exception:
+                self._pending_js.append(script)
+    def _capture_and_crop(self):
+        """Capture full screen and remove the macOS menu bar strip so the
+        image matches the frameless window geometry (no menu bar)."""
+        frame = self.parent_app.capture_single_frame()
+        if frame is None:
+            return None
+
+        if frame.ndim == 3 and frame.shape[2] == 4:
+            frame = frame[:, :, :3].copy()
+        scale = get_scale_factor()
+        macos_offset = get_macos_menu_offset()
+        if scale <= 0:
+            scale = 1.0
+        self._scale = scale
+        # Crop top (macOS menu bar) so canvas y=0 aligns with menu macos_offset
+        menu_bar_pixels = int(round(macos_offset * scale))
+        if 0 < menu_bar_pixels < frame.shape[0]:
+            frame = frame[
+                menu_bar_pixels:int(round(SCREEN_HEIGHT * scale)),
+                0:int(round(SCREEN_WIDTH * scale)),
+            ]
+        frame = np.clip(frame.astype(np.int16) - 15, 0, 255).astype(np.uint8)
+        return frame
+
+    def _encode_screenshot(self, frame):
+        """Encode BGR numpy frame as a JPEG data-URL for the canvas."""
+        if frame is None:
+            return None
+
+        try:
+            # Jpeg Keeps The Payload Small Enough For Evaluate_Js
+            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            if not ok:
+                return None
+
+            b64 = base64.b64encode(buf.tobytes()).decode("ascii")
+            return "data:image/jpeg;base64," + b64
+
+        except Exception:
+            return None
+
+    def is_open(self):
+        return self._open
+
     def _on_closed(self):
-        """
-        Cleans lifecycle state when the window closes.
-        """
-        self._overlay_window = None
+        """Internal callback cleaning lifecycle states upon execution exit."""
+        self.overlay_window = None
         self._open = False
         self._visible = False
+class Api:
+    def __init__(self):
+        self.vars = {} # Save Entry Variables Here
+        self.current_config = self.get_last_config()
+
+        # Start Hotkey Listener
+        self.hotkey_state = 0
+        self.rebind_target = None
+        try:
+            self.key_listener = KeyListener(on_press=self.on_key_press)
+            self.key_listener.daemon = True
+            self.key_listener.start()
+        except Exception as e:
+            self.set_status(f"Key Listener error: {e}")
+        # Store Screen Width And Height To Use Later
+        self.SCREEN_SCALE = ((SCREEN_WIDTH / 1920) + (SCREEN_HEIGHT / 1080)) / 2
+        # Macro State
+        self.macro_running = False
+        self.macro_thread = None
+        self.active_config = "Default"
+        # Screen Capture
+        self.capture_thread = None
+        self.capture_frame = None
+        self.capture_id = 0
+        self.scan_delay = 0.1
+        # Utility Classes
+        self.area_selector = AreaSelector(self)
+        # Safe Defaults Before Key Listener Starts (Will Be Overwritten By Load_Misc_Settings)
+        self.js_version_info = {}
+        scale = get_scale_factor()
+        menu_offset = get_macos_menu_offset()
+        self.bar_areas = {name: None for name in AREA_ORDER}
+        self.roblox_bounds_cache = None
+        self.current_rod_name = "Default"
+        self.session_start = 0.0
+        self.catch_rate = 0.0
+        # ONNX model (lazy loaded)
+        self.roblox_bounds = {}
+        self.yolo_model = None
+        # Message box synchronization (custom banner)
+        self.misc_settings = {}
+        self._message_box_event = None
+        self._message_box_result = None
+        self.perfect_catch_rate = 0.0
+        self.current_cycle = 0
+        self.middle_top = 0
+        self.scale_x_1440 = SCREEN_WIDTH / 2560
+        self.scale_y_1440 = SCREEN_HEIGHT / 1440
+        self.scale_x_1080 = SCREEN_WIDTH / 1920
+        self.scale_y_1080 = SCREEN_HEIGHT / 1080
+        self.scale_x_roblox = SCREEN_WIDTH / 1920
+        self.scale_y_roblox = SCREEN_WIDTH / 1049
+        self.status_left = 20
+        self.status_top = (menu_offset * scale) + 40
+        self.status_right = (300 * scale * self.scale_x_1080)
+        self.status_bottom = (230 * scale * self.scale_y_1080)
+        self.status_overlay.hide()
+        self._ensure_default_config()
+    # Area Selector
+    def open_area_selector(self):
+        # Detect Roblox window (falls back to full-screen coordinates) and store for the overlay
+        self.roblox_bounds = self.detect_roblox()
+        # Build Current Areas From Bar_Areas Or Area_Config Defaults (All Keys, Including Appraisal)
+        # If a Roblox cache exists, stored areas are relative and must be mapped onto the
+        # current Roblox window (or full screen if not found) before rendering.
+        self.status_overlay.hide()
+        areas = {}
+        use_relative = isinstance(getattr(self, "roblox_bounds_cache", None), dict)
+        for name in AREA_ORDER:
+            a = self.bar_areas.get(name)
+            # Valid stored area: map if relative cache exists, else treat as absolute (legacy)
+            if (isinstance(a, dict) and float(a.get("width", 0) or 0) > 0
+                    and float(a.get("height", 0) or 0) > 0):
+                if use_relative:
+                    areas[name] = self._map_relative_area_to_screen(a)
+                else:
+                    areas[name] = dict(a)
+            else:
+                # Unset area: treat AREA_CONFIG default as relative to the current
+                # Roblox window (falls back to full-screen when Roblox is not found).
+                # This ensures defaults track the Roblox window instead of the full screen.
+                default = dict(AREA_CONFIG[name]["default"])
+                areas[name] = self._map_relative_area_to_screen(default)
+        if hasattr(self, "area_selector") and self.area_selector and self.area_selector.is_open():
+            self.area_selector.request_save_and_close()
+        else:
+            self.save_settings()
+            self.area_selector.show()
+            self.area_selector.update(areas, self.vars)
+    # Debug Screenshots
+    def take_debug_screenshot(self):
+        """
+        Capture every area in AREA_ORDER plus a full-screen shot, and save
+        debug images as debug_<name>.png / debug_full.png.
+        """
+        full_img = self.capture_single_frame()
+        if full_img is None:
+            self.set_status("Full screen is empty")
+            return
+
+        try:
+            cv2.imwrite(os.path.join(EDITABLE_PATH, "debug_full.png"), full_img)
+        except Exception as e:
+            self.set_status(f"Error saving full screenshot: {e}")
+            return
+
+        visible_areas = []
+        automation_mode = self.vars["automation_mode"]
+        special_rod = self.vars["special_rod"]
+        if automation_mode == "fishing":
+            if special_rod == "bellona":
+                visible_areas.append("fish_1_bellona")
+                visible_areas.append("fish_2_bellona")
+            elif special_rod == "tranquility":
+                visible_areas.append("fish_tranquility")
+            else:
+                visible_areas.append("fish")
+            if self.vars["detection_method"] == "friend_area" or self.vars["restart_method"] == "friend_area":
+                visible_areas.append("friend")
+            if self.vars["auto_totem"] == True:
+                visible_areas.append("totem")
+            if self.vars["hunt_detect"] == True:
+                visible_areas.append("chat")
+            if self.vars["sovereign_recharge"] == True:
+                visible_areas.append("sovereign")
+            if special_rod == "noiseform":
+                visible_areas.append("noiseform")
+            elif special_rod == "lullaby":
+                visible_areas.append("lullaby")
+            elif special_rod == "stellarwave":
+                visible_areas.append("stellarwave")
+        elif automation_mode == "appraisal":
+            visible_areas.append("appraisal_hotbar")
+        elif automation_mode == "treasure_appraisal":
+            visible_areas.append("treasure_appraisal")
+        elif automation_mode == "enchant":
+            visible_areas.append("enchantment")
+        elif automation_mode == "angler":
+            visible_areas.append("angler_quest")
+
+        saved = ["full"]
+        try:
+            for name in AREA_ORDER:
+                if name not in visible_areas:
+                    continue
+                left, top, right, bottom, _, _ = self.get_areas(name)
+                # Clamp To Image Bounds
+                h, w = full_img.shape[:2]
+                top = max(0, min(top, h - 1))
+                bottom = max(top + 1, min(bottom, h))
+                left = max(0, min(left, w - 1))
+                right = max(left + 1, min(right, w))
+                crop = full_img[top:bottom, left:right]
+                if crop.size == 0:
+                    continue
+
+                cv2.imwrite(os.path.join(EDITABLE_PATH, f"debug_{name}.png"), crop)
+                saved.append(name)
+        except Exception as e:
+            self.set_status(f"Error saving region screenshots: {e}")
+            return
+
+        self.set_status(f"Took a screenshot of {', '.join(saved)}")
+    def _enumerate_windows(self):
+        """Cross-platform window list (similar to SolarAutomateV3.refresh_windows).
+        Returns a list of dicts with keys: title, exe, hwnd, left, top, width, height.
+        """
+        windows = []
+        if sys.platform == "win32":
+            # Pure ctypes EnumWindows path.
+            # Avoids pygetwindow which breaks on Python 3.13+/3.14 with:
+            # ctypes.ArgumentError: expected LP_RECT instance instead of pointer to RECT
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+            class RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+
+            # Explicit argtypes so byref(RECT) is accepted as LP_RECT
+            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
+            user32.GetWindowRect.restype = wintypes.BOOL
+            user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+            user32.GetWindowTextLengthW.restype = ctypes.c_int
+            user32.GetWindowTextW.argtypes = [wintypes.HWND, ctypes.c_wchar_p, ctypes.c_int]
+            user32.GetWindowTextW.restype = ctypes.c_int
+            user32.IsWindowVisible.argtypes = [wintypes.HWND]
+            user32.IsWindowVisible.restype = wintypes.BOOL
+            user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, ctypes.c_wchar_p, ctypes.POINTER(wintypes.DWORD)
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+
+            collected = []
+
+            def _enum_callback(hwnd, lparam):
+                try:
+                    if not user32.IsWindowVisible(hwnd):
+                        return True
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    title = ""
+                    if length > 0:
+                        buf = ctypes.create_unicode_buffer(length + 1)
+                        user32.GetWindowTextW(hwnd, buf, length + 1)
+                        title = buf.value or ""
+                    rect = RECT()
+                    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                        return True
+                    left = int(rect.left)
+                    top = int(rect.top)
+                    width = int(rect.right - rect.left)
+                    height = int(rect.bottom - rect.top)
+                    # Skip empty/tiny windows early
+                    if width < 1 or height < 1:
+                        return True
+
+                    exe = ""
+                    try:
+                        pid = wintypes.DWORD()
+                        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                        if pid.value:
+                            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+                            if handle:
+                                try:
+                                    size = wintypes.DWORD(260)
+                                    buf = ctypes.create_unicode_buffer(size.value)
+                                    if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                                        exe = os.path.basename(buf.value) or ""
+                                finally:
+                                    kernel32.CloseHandle(handle)
+                    except Exception:
+                        exe = ""
+
+                    collected.append({
+                        "title": title,
+                        "exe": exe,
+                        "hwnd": int(hwnd),
+                        "left": left,
+                        "top": top,
+                        "width": width,
+                        "height": height,
+                    })
+                except Exception:
+                    pass
+                return True
+
+            WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            user32.EnumWindows(WNDENUMPROC(_enum_callback), 0)
+            windows.extend(collected)
+        elif sys.platform == "darwin":
+            window_list = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly,
+                Quartz.kCGNullWindowID,
+            )
+            for window in window_list or []:
+                owner = window.get(Quartz.kCGWindowOwnerName, "") or ""
+                title = window.get(Quartz.kCGWindowName, "") or ""
+                bounds = window.get(Quartz.kCGWindowBounds, {}) or {}
+                hwnd = window.get(Quartz.kCGWindowNumber, 0) or 0
+                windows.append({
+                    "title": title,
+                    "exe": owner,
+                    "hwnd": int(hwnd) if hwnd else 0,
+                    "left": int(bounds.get("X", 0) or 0),
+                    "top": int(bounds.get("Y", 0) or 0),
+                    "width": int(bounds.get("Width", 0) or 0),
+                    "height": int(bounds.get("Height", 0) or 0),
+                })
+        elif sys.platform.startswith("linux"):
+            try:
+                disp = _get_xdisplay()
+                root = disp.screen().root
+                NET_CLIENT_LIST = disp.intern_atom("_NET_CLIENT_LIST")
+                NET_WM_NAME = disp.intern_atom("_NET_WM_NAME")
+                NET_WM_PID = disp.intern_atom("_NET_WM_PID")
+                UTF8_STRING = disp.intern_atom("UTF8_STRING")
+                prop = root.get_full_property(NET_CLIENT_LIST, X.AnyPropertyType)
+                if prop:
+                    for win_id in prop.value:
+                        try:
+                            window = disp.create_resource_object("window", win_id)
+                        except Exception:
+                            continue
+
+                        title = ""
+                        try:
+                            net_name = window.get_full_property(NET_WM_NAME, UTF8_STRING)
+                            if net_name and net_name.value:
+                                raw = net_name.value
+                                title = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+                        except Exception:
+                            pass
+
+                        if not title:
+                            try:
+                                wm_name = window.get_wm_name()
+                                if wm_name:
+                                    title = wm_name if isinstance(wm_name, str) else str(wm_name)
+                            except Exception:
+                                pass
+
+                        exe = ""
+                        try:
+                            pid_prop = window.get_full_property(NET_WM_PID, X.AnyPropertyType)
+                            if pid_prop and pid_prop.value:
+                                comm_path = f"/proc/{int(pid_prop.value[0])}/comm"
+                                with open(comm_path, "r", encoding="utf-8") as comm:
+                                    exe = comm.read().strip()
+                        except Exception:
+                            pass
+
+                        left = top = width = height = 0
+                        try:
+                            geom = window.get_geometry()
+                            width, height = geom.width, geom.height
+                            try:
+                                abs_coords = root.translate_coords(window, 0, 0)
+                                left, top = abs_coords.x, abs_coords.y
+                            except Exception:
+                                left, top = geom.x, geom.y
+                        except Exception:
+                            pass
+
+                        windows.append({
+                            "title": title or "",
+                            "exe": exe,
+                            "hwnd": int(win_id),
+                            "left": int(left or 0),
+                            "top": int(top or 0),
+                            "width": int(width or 0),
+                            "height": int(height or 0),
+                        })
+            except Exception:
+                pass
+
+        return windows
+
+    def get_window_info(self, window_name):
+        """Return (left, top, width, height) of the first matching window.
+        Matches on title or process/owner name containing window_name (case-insensitive).
+        Prefers larger windows when several match. Falls back to full screen if none found.
+        Cross-platform (Windows / macOS / Linux), adapted from SolarAutomateV3 window finding.
+        """
+        name = (window_name or "").strip().lower()
+        candidates = []
+        try:
+            for info in self._enumerate_windows():
+                title = (info.get("title") or "").lower()
+                exe = (info.get("exe") or "").lower()
+                if name and (name in title or name in exe):
+                    # Skip tiny / empty windows
+                    if info.get("width", 0) < 50 or info.get("height", 0) < 50:
+                        continue
+
+                    candidates.append(info)
+        except Exception:
+            candidates = []
+        if candidates:
+            # Prefer windows whose title contains the name, then largest area
+            def score(info):
+                title = (info.get("title") or "").lower()
+                area = (info.get("width") or 0) * (info.get("height") or 0)
+                title_hit = 1 if name in title else 0
+                return (title_hit, area)
+
+            best = max(candidates, key=score)
+            return best["left"], best["top"], best["width"], best["height"]
+
+        # Fallback
+        try:
+            import pyautogui
+            sw, sh = pyautogui.size()
+        except Exception:
+            sw, sh = getattr(self, "SCREEN_WIDTH", 1920), getattr(self, "SCREEN_HEIGHT", 1080)
+        return 0, 0, abs(int(sw)), abs(int(sh))
+
+    def detect_roblox(self):
+        """Called from the Detect Roblox button. Prints and reports window bounds."""
+        left, top, width, height = self.get_window_info("Roblox")
+        if left == 0 and top == 0 and width == SCREEN_WIDTH and height == SCREEN_HEIGHT:
+            # Fallback: primary monitor's usable work area
+            work_area = get_primary_work_area()
+            self.set_status(f"Detected Full Screen coordinates at {work_area}")
+            return {
+                "left": work_area["left"],
+                "top": work_area["top"],
+                "width": work_area["width"],
+                "height": work_area["height"],
+            }
+        self.set_status(f"Detected Roblox window coordinates at {left}, {top}, {width}, {height}")
+        return {"left": left, "top": top, "width": width, "height": height}
+
+    def activate_roblox(self):
+        """Bring the Roblox window to the foreground.
+        Uses the same window-matching and platform activation approach as
+        SolarAutomate.cmd_winactivate (see SolarAutomate.py ~4427-4741).
+        """
+        name = "roblox"
+        candidates = []
+        try:
+            for info in self._enumerate_windows():
+                title = (info.get("title") or "").lower()
+                exe = (info.get("exe") or "").lower()
+                if name in title or name in exe:
+                    # Skip tiny / empty windows
+                    if info.get("width", 0) < 50 or info.get("height", 0) < 50:
+                        continue
+                    candidates.append(info)
+        except Exception:
+            candidates = []
+
+        if not candidates:
+            self.set_status("Roblox window not found")
+            return False
+
+        # Prefer windows whose title contains the name, then largest area
+        def score(info):
+            title = (info.get("title") or "").lower()
+            area = (info.get("width") or 0) * (info.get("height") or 0)
+            title_hit = 1 if name in title else 0
+            return (title_hit, area)
+
+        info = max(candidates, key=score)
+
+        try:
+            if sys.platform == "win32":
+                user32 = ctypes.windll.user32
+                hwnd = info.get("hwnd") or 0
+                if not hwnd:
+                    self.set_status("Roblox window handle not available")
+                    return False
+                # Restore if minimized (SW_RESTORE = 9)
+                if user32.IsIconic(hwnd):
+                    user32.ShowWindow(hwnd, 9)
+                user32.SetForegroundWindow(hwnd)
+                self.set_status("Activated Roblox window")
+                return True
+
+            elif sys.platform == "darwin":
+                # Prefer process name for activation (more reliable than title)
+                process_name = info.get("exe") or ""
+                title = info.get("title") or ""
+                if process_name:
+                    script = f'''
+                    tell application "System Events"
+                        set frontmost of process "{process_name}" to true
+                    end tell
+                    '''
+                else:
+                    script = f'''
+                    tell application "System Events"
+                        set procs to every process whose name contains "{title}"
+                        if (count of procs) > 0 then
+                            set frontmost of item 1 of procs to true
+                        end if
+                    end tell
+                    '''
+                subprocess.run(
+                    ["osascript", "-e", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                self.set_status("Activated Roblox window")
+                return True
+
+            elif sys.platform.startswith("linux"):
+                d = Xdisplay.Display()
+                try:
+                    win = d.create_resource_object("window", info["hwnd"])
+                    win.set_input_focus(X.RevertToParent, X.CurrentTime)
+                    win.configure(stack_mode=X.Above)
+                    d.sync()
+                finally:
+                    d.close()
+                self.set_status("Activated Roblox window")
+                return True
+
+        except Exception:
+            print(traceback.format_exc())
+            self.set_status("Failed to activate Roblox window")
+            return False
+
+        self.set_status("Activate Roblox not supported on this platform")
+        return False
