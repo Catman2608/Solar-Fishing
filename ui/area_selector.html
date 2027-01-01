@@ -12,6 +12,7 @@
         overflow: hidden;
         user-select: none;
         background: #000;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     canvas {
         display: block;
@@ -19,10 +20,24 @@
         height: 100%;
         cursor: crosshair;
     }
+    .hint {
+        position: fixed;
+        bottom: 14px; left: 50%;
+        transform: translateX(-50%);
+        z-index: 100;
+        background: rgba(18, 18, 22, 0.85);
+        color: #aaa;
+        font-size: 12px;
+        padding: 6px 14px;
+        border-radius: 20px;
+        pointer-events: none;
+        border: 1px solid rgba(255,255,255,0.08);
+    }
 </style>
 </head>
 <body>
 <canvas id="overlay"></canvas>
+<div class="hint">Drag boxes · Resize handles · F6 to save &amp; close · Esc to force quit</div>
 <script>
 const canvas = document.getElementById("overlay");
 const ctx = canvas.getContext("2d");

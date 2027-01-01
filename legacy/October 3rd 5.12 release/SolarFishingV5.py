@@ -2070,7 +2070,7 @@ class Api:
             self.set_status(f"Key Listener error: {e}")
         # Store Screen Width And Height To Use Later
         self.SCREEN_WIDTH = SCREEN_WIDTH
-        SCREEN_HEIGHT = SCREEN_HEIGHT
+        self.SCREEN_HEIGHT = SCREEN_HEIGHT
         self.SCREEN_LEFT = SCREEN_LEFT
         self.SCREEN_TOP = SCREEN_TOP
         self.SCREEN_SCALE = ((self.SCREEN_WIDTH / 1920) + (SCREEN_HEIGHT / 1080)) / 2

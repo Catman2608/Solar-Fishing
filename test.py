@@ -65,8 +65,8 @@ except (ImportError, OSError):
 # All Platforms
 keyboard_controller = KeyboardController()
 mouse_controller = MouseController()
-APP_VERSION = "2026.12.3"
-BETA_VERSION = 1
+APP_VERSION = "2027.1.1"
+BETA_VERSION = 0
 DEVELOPER = "Catman2608"
 
 def _version_components(version):
@@ -927,299 +927,318 @@ if sys.platform == "darwin" and _SCK_AVAILABLE:
     import warnings
     warnings.filterwarnings("ignore", message=r"PyObjCPointer created:.*opaqueCMSampleBuffer",)
 
-class Api:
-    def __init__(self):
-        self.capture_loop_screencapturekit()
-
-    def _build_sck_stream(self, display):
-        """Create an SCStream for the given SCDisplay.
-        Returns a live SCStream, or None if construction failed.
-        Pixel size comes from the SCDisplay (pixels), not SCREEN_WIDTH * scale —
-        a doubled Retina size starts cleanly and then never delivers a frame.
-        We tag the stream as sRGB via colorSpaceName so SCK performs
-        Display P3 -> sRGB conversion for us (matching Quartz/MSS). Without this
-        the raw BGRA buffer is untagged (effectively Display P3 on modern Macs)
-        and a second P3 -> sRGB pass over-converts greens.
-        """
-        if sys.platform != "darwin":
-            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
-
+# Validate Tesseract Path
+def get_tesseract_path(configured_path=None):
+    """
+    Return a valid Tesseract path for the current operating system.
+    If an imported config contains a Tesseract path from another OS,
+    automatically fall back to the current OS's Tesseract installation.
+    """
+    # 1. Try the path stored in the config first
+    if configured_path:
         try:
-            content_filter = SCContentFilter.alloc().initWithDisplay_excludingWindows_(
-                display, []
-            )
-            if content_filter is None:
-                return None
+            configured_path = str(configured_path).strip().strip('"')
+            if Path(configured_path).is_file():
+                return configured_path
 
-            config = SCStreamConfiguration.alloc().init()
+        except (OSError, ValueError, TypeError):
+            pass
+
+    # 2. Check if Tesseract is already available in PATH
+    detected = shutil.which("tesseract")
+    if detected:
+        return detected
+
+    # 3. Check common paths for the CURRENT operating system
+    if sys.platform == "win32":
+        possible_paths = [
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        ]
+    elif sys.platform == "darwin":
+        possible_paths = [
+            "/opt/homebrew/bin/tesseract",   # Apple Silicon Homebrew
+            "/usr/local/bin/tesseract",      # Intel Homebrew
+        ]
+    else:
+        # Linux
+        possible_paths = [
+            "/usr/bin/tesseract",
+            "/usr/local/bin/tesseract",
+        ]
+    for path in possible_paths:
+        if Path(path).is_file():
+            return path
+
+    # Nothing found
+    return None
+
+def _schedule_webview_destroy(win, after=None, delay=0.05):
+    """Destroy a pywebview window after the current JS/GUI call returns.
+    Calling Window.destroy() from that window's js_api deadlocks pywebview
+    (the bridge waits for destroy; destroy waits for the bridge). The stall
+    freezes every other window too. Tear windows down from a short-lived
+    thread instead.
+    """
+    if win is None:
+        if after:
             try:
-                scale = get_scale_factor()
-                width = int(display.width() * scale)
-                height = int(display.height() * scale)
-            except Exception:
-                width = 0
-                height = 0
-            if width <= 0 or height <= 0:
-                scale = get_scale_factor()
-                width = int(SCREEN_WIDTH * scale)
-                height = int(SCREEN_HEIGHT * scale)
-            config.setWidth_(width)
-            config.setHeight_(height)
-            config.setPixelFormat_(0x42475241)  # kCVPixelFormatType_32BGRA
-            config.setShowsCursor_(False)
-            try:
-                config.setMinimumFrameInterval_(_cm_time_make(1, 60))
+                after()
             except Exception:
                 pass
-            tagged = False
-            try:
-                config.setColorSpaceName_("kCGColorSpaceSRGB")
-                tagged = True
-            except Exception:
-                try:
-                    config.setColorSpaceName_(Quartz.kCGColorSpaceSRGB)
-                    tagged = True
-                except Exception:
-                    pass
-            if not tagged:
-                print("WARNING: SCStreamConfiguration colorSpaceName not set; "
-                    "frames may be untagged P3")
-                self.status_overlay.set_line(4, "Warning", "SCStreamConfiguration colorSpaceName not set")
 
-            stream = SCStream.alloc().initWithFilter_configuration_delegate_(
-                content_filter, config, None
-            )
-            if stream is None:
-                return None
+        return
 
-            # Only keep refs once construction succeeded.
-            self._sck_filter = content_filter
-            self._sck_config = config
-            return stream
-
+    def _destroy():
+        if delay:
+            time.sleep(delay)
+        try:
+            win.destroy()
         except Exception:
-            print("ScreenCaptureKit _build_sck_stream failed:\n", traceback.format_exc())
-            return None
+            pass
 
-    def capture_loop_screencapturekit(self):
-        """Continuous capture loop using ScreenCaptureKit (macOS 12.3+).
-        Falls back to capture_loop_quartz if SCK is unavailable or fails.
+        if after:
+            try:
+                after()
+            except Exception:
+                pass
+
+    threading.Thread(target=_destroy, daemon=True).start()
+# Config Management
+def get_base_path():
+    # 1. Check If The Application Is Bundled/Frozen
+    if getattr(sys, 'frozen', False):
+        # Detect If It'S A macOS Application Bundle (.App)
+        if sys.platform == 'darwin':
+            if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+                #   Windows/Linux onedir →  <app>/_internal
+                #   macOS .app           →  <app>.app/Contents/Frameworks
+                #   onefile              →  temp extract dir
+                return Path(sys._MEIPASS).resolve(), True
+
+        # Detect If It'S A Linux Packaged Environment (Like Appimage)
+        # Linux Appimages Extract To A Mount Point, Keeping Assets Inside The Binary Environment
+        elif sys.platform == "linux":
+            if 'AppRun' in sys.executable:
+                return Path(sys.executable).parent.resolve(), True
+
+        # 2. Windows Exe (Onefile) Or Standard Local Folder Deployment
+        # Returns The Directory Containing The Actual .Exe File, Not The Temporary _Meipass Folder
+        else:
+            return Path(sys.executable).parent.resolve(), True
+
+    # 3. Running From Raw Source Code (.Py File)
+    else:
+        return Path(__file__).parent.resolve(), False
+
+# Get Read Only Path
+def get_resource_path():
+    """
+    Packaged assets (ui/, images/, bundled default configs/).
+    Compiled macOS/Linux: PyInstaller onedir --add-data folder (sys._MEIPASS, typically <app>/_internal or .app/Contents/Frameworks).
+    Compiled Windows: directory next to the .exe (unchanged).
+    Dev: project directory.
+    """
+    if getattr(sys, 'frozen', False):
+        if sys.platform == "win32":
+            return Path(sys.executable).parent.resolve()
+
+        if hasattr(sys, "_MEIPASS"):
+            return Path(sys._MEIPASS).resolve()
+
+        return Path(sys.executable).parent.resolve()
+
+    return Path(__file__).parent.resolve()
+
+# Move Configs Automatically
+def seed_configs():
+    source = Path(READ_ONLY_PATH) / "configs"
+    destination = Path(CONFIGS_PATH)
+    # Nothing to seed if the bundled configs do not exist
+    if not source.exists() or not source.is_dir():
+        return
+
+    # Create the editable configs directory if needed
+    destination.mkdir(parents=True, exist_ok=True)
+    # Copy only files that do not already exist
+    for source_file in source.iterdir():
+        destination_file = destination / source_file.name
+        if source_file.is_file() and not destination_file.exists():
+            shutil.copy2(source_file, destination_file)
+# Establish The Global Base Path For Solar Fishing V5
+EDITABLE_PATH, IS_COMPILED = get_base_path()
+READ_ONLY_PATH = get_resource_path()
+# Make Sure Base Path Exists
+os.makedirs(EDITABLE_PATH, exist_ok=True)
+os.makedirs(READ_ONLY_PATH, exist_ok=True)
+# Configs Path
+LAST_CONFIG = os.path.join(EDITABLE_PATH, "last_config.json")
+data = load_misc_settings(LAST_CONFIG)
+CONFIGS_PATH = os.path.join(EDITABLE_PATH, "configs")
+IMAGES_PATH = os.path.join(READ_ONLY_PATH, "images")
+UI_PATH = os.path.join(READ_ONLY_PATH, "ui")
+# None until index.html is parsed. Must exist before _get_prompt_defaults reads it.
+_PROMPT_DEFAULTS = None
+# If Editable And Read Only Path Is Different, Seed Configs from Read Only Path To Editable Path
+if EDITABLE_PATH != READ_ONLY_PATH:
+    seed_configs()
+# File Management
+def open_base_folder(folder=EDITABLE_PATH):
+    if sys.platform == "win32":
+        os.startfile(folder)
+    elif sys.platform == "darwin":  # Macos
+        subprocess.run(["open", folder])
+    else:  # Linux
+        subprocess.run(["xdg-open", folder])
+class StatusOverlay:
+    # Prevent Pywebview From Walking This Object When The Main Api Is Js_Api.
+    # Statusoverlay.Show() Runs During Api.__Init__, So Overlay_Window Is A Live
+    # Window By The Time Create_Window(..., Js_Api=Api) Runs — That Is What
+    # Produced Status_Overlay.Overlay_Window.Native.Accessibilityobject.Bounds
+    # recursion and the WebView2 "must be accessed from the UI thread" errors.
+    _serializable = False
+    HTML_FILE = os.path.join(UI_PATH, "status_overlay.html")
+    def __init__(self, parent_app):
+        self.parent_app = parent_app
+        self._overlay_window = None
+        self._open = False
+        self._visible = False
+        # Track Active Viewport Geometry
+        # (Logical Points For Pywebview)
+        self.left = 0
+        self.top = 0
+        self.width = 0
+        self.height = 0
+    def _to_window_coords(self, left, top, width, height):
         """
-        if sys.platform != "darwin":
-            raise RuntimeError("ScreenCaptureKit is not supported on Windows")
+        Convert physical-pixel geometry into logical points
+        for pywebview.
+        On Windows scale is usually 1.
+        On macOS Retina it is typically 2.0.
+        """
+        scale = get_scale_factor()
+        if scale <= 0:
+            scale = 1.0
+        left = int(left / scale)
+        top = int(top / scale)
+        width = max(1, int(width / scale))
+        height = max(1, int(height / scale))
+        # Clamp Window Dimensions To Screen Bounds
+        screen_w = max(1, SCREEN_WIDTH)
+        screen_h = max(1, SCREEN_HEIGHT)
+        width = min(width, screen_w)
+        height = min(height, screen_h)
+        left = max(0, min(left, max(0, screen_w - width)))
+        top = max(0, min(top, max(0, screen_h - height)))
+        return left, top, width, height
 
-        if not _SCK_AVAILABLE:
-            return self.capture_loop_quartz()
-        if not self.macro_running:
+    def show(self, left, top, width, height):
+        """
+        Creates and displays the status overlay window.
+        Arguments are physical-pixel screen coordinates.
+        """
+        left, top, width, height = self._to_window_coords(left, top, width, height)
+        if self._open and self._overlay_window:
+            self.resize(left, top, width, height, already_logical=True)
             return
 
-        stream = None
-        try:
-            # --- resolve primary display (unchanged) ---
-            display_holder = {"display": None, "error": None}
-            done = threading.Event()
+        self.left = left
+        self.top = top
+        self.width = width
+        self.height = height
+        self._overlay_window = webview.create_window("Status Overlay", url=self.HTML_FILE, transparent=False, frameless=True, easy_drag=False, on_top=True, resizable=False, focus=False, width=self.width, height=self.height, x=self.left, y=self.top, background_color="#000000", min_size=(0.1 * SCREEN_WIDTH, 0.1 * SCREEN_HEIGHT))
+        self._open = True
+        self._visible = True
+        self._overlay_window.events.closed += self._on_closed
+    def hide(self):
+        """
+        Destroys the current window instance completely.
+        Scheduled so hide() from stop_macro / main-window close cannot
+        deadlock the pywebview GUI thread.
+        """
+        win = self._overlay_window
+        if not win or not self._open:
+            self._open = False
+            self._visible = False
+            return
 
-            def _content_handler(content, error):
-                try:
-                    if error:
-                        display_holder["error"] = error
-                    elif content is None:
-                        display_holder["error"] = "no shareable content"
-                    else:
-                        displays = content.displays()
-                        if displays:
-                            display_holder["display"] = displays[0]
-                        else:
-                            display_holder["error"] = "no displays"
-                finally:
-                    done.set()
-
-            SCShareableContent.getShareableContentWithCompletionHandler_(_content_handler)
-            deadline = time.time() + 5.0
-            while not done.is_set() and time.time() < deadline:
-                if not self.macro_running:
-                    return
-                try:
-
-                    NSRunLoop.currentRunLoop().runUntilDate_(
-                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
-                    )
-                except Exception:
-                    time.sleep(0.05)
-
-            display = display_holder.get("display")
-            if display is None:
-                err = display_holder.get("error")
-                self.set_status(f"ScreenCaptureKit unavailable ({err}); using Quartz")
-                print(f"ScreenCaptureKit Error\n{err}")
-                return self.capture_loop_quartz()
-
-            # --- sample callback ---
-            self._sck_sample_count = 0
-            self._sck_convert_fail = 0
-            self._sck_dropped = 0
-            self._sck_last_convert = 0.0
-            _sck_last_convert = 0.0
-            # Minimum seconds between conversions. 0.016 ~= 60 fps cap;
-            # raise if the macro polls slower (e.g. 0.05 for 20 fps).
-            _SCK_MIN_CONVERT_INTERVAL = 0.016
-            _sck_gate_lock = threading.Lock()
-            _coremedia = _sck_coremedia()
-            def _on_sample(sample_buffer):
-                nonlocal _sck_last_convert
-                if not self.macro_running:
-                    return
-                self._sck_sample_count += 1
-
-                now = time.monotonic()
-                if now - _sck_last_convert < _SCK_MIN_CONVERT_INTERVAL:
-                    self._sck_dropped += 1
-                    return
-
-                with _sck_gate_lock:
-                    now = time.monotonic()
-                    if now - _sck_last_convert < _SCK_MIN_CONVERT_INTERVAL:
-                        self._sck_dropped += 1
-                        return
-                    _sck_last_convert = now
-                    self._sck_last_convert = now
-
-                try:
-                    frame = _sck_sample_to_bgr(sample_buffer)
-                    if frame is not None:
-                        h, w = frame.shape[:2]
-                        prev = getattr(self, "_sck_last_shape", None)
-                        if prev != (h, w):
-                            self._sck_last_shape = (h, w)
-                except Exception as exc:
-                    self._sck_convert_fail += 1
-                    self.set_status(f"ScreenCaptureKit sample conversion failed: {exc}")
-                    print("ScreenCaptureKit sample conversion error:\n", traceback.format_exc())
-                    return
-                if frame is None:
-                    self._sck_convert_fail += 1
-                    return
-                self.capture_frame = frame
-                self.capture_id = self.capture_id + 1
-
-            output = _SCStreamOutput.alloc().initWithCallback_(_on_sample)
-            self._sck_output = output  # keep delegate alive
-
-            # --- build + attach ---
-            stream = self._build_sck_stream(display)
-            if stream is None:
-                self.set_status("ScreenCaptureKit build failed; using Quartz")
-                return self.capture_loop_quartz()
-
-            self._sck_stream = stream
+        self._open = False
+        self._visible = False
+        self._overlay_window = None
+        _schedule_webview_destroy(win, after=self._on_closed)
+    def resize(self, left, top, width, height, already_logical=False):
+        """
+        Resizes and moves the window dynamically.
+        By default arguments are physical pixels.
+        Pass already_logical=True when already converted.
+        """
+        if not already_logical:
+            left, top, width, height = self._to_window_coords(left, top, width, height)
+        self.left = left
+        self.top = top
+        self.width = width
+        self.height = height
+        if self._overlay_window and self._open:
             try:
-                added = stream.addStreamOutput_type_sampleHandlerQueue_error_(
-                    output, _SCK_OUTPUT_SCREEN, None, None,
-                )
-                add_error = None
-                if isinstance(added, tuple):
-                    add_ok = added[0]
-                    add_error = added[1] if len(added) > 1 else None
-                else:
-                    add_ok = added
-                if add_ok is False or add_error:
-                    raise RuntimeError(f"addStreamOutput failed: {add_error or add_ok}")
-            except Exception as e:
-                self.set_status(f"ScreenCaptureKit setup failed: {e}; using Quartz")
-                print("ScreenCaptureKit setup failed:\n", traceback.format_exc())
-                return self.capture_loop_quartz()
-
-            # --- start ---
-            started = threading.Event()
-            start_error = {"error": None}
-
-            def _start_handler(error):
-                start_error["error"] = error
-                started.set()
-
-            try:
-                stream.startCaptureWithCompletionHandler_(_start_handler)
-            except Exception as e:
-                self.set_status(f"ScreenCaptureKit start raised: {e}; using Quartz")
-                print("ScreenCaptureKit start raised:\n", traceback.format_exc())
-                return self.capture_loop_quartz()
-
-            start_deadline = time.time() + 5.0
-            while (self.macro_running and not started.is_set()
-                and time.time() < start_deadline):
-                try:
-
-                    NSRunLoop.currentRunLoop().runUntilDate_(
-                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
-                    )
-                except Exception:
-                    time.sleep(0.05)
-
-            if not started.is_set() or start_error["error"] is not None:
-                self.set_status(
-                    f"ScreenCaptureKit start failed ({start_error['error']}); using Quartz"
-                )
-                print("ScreenCaptureKit start raised:\n", start_error["error"])
-                return self.capture_loop_quartz()
-
-            # --- wait for first frame ---
-            first_frame_deadline = time.time() + 3.0
-            while (self.macro_running and self.capture_frame is None
-                and time.time() < first_frame_deadline):
-                try:
-
-                    NSRunLoop.currentRunLoop().runUntilDate_(
-                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
-                    )
-                except Exception:
-                    time.sleep(0.05)
-
-            if self.capture_frame is None:
-                samples = getattr(self, "_sck_sample_count", 0)
-                failed = getattr(self, "_sck_convert_fail", 0)
-                if samples:
-                    self.set_status(
-                        f"ScreenCaptureKit frames failed color conversion "
-                        f"({failed}/{samples}); using Quartz"
-                    )
-                    print(
-                        f"ScreenCaptureKit received {samples} sample(s) but "
-                        f"color conversion failed ({failed}): "
-                        f"{getattr(_sck_sample_to_bgr, 'last_error', None)}"
-                    )
-                else:
-                    self.set_status("ScreenCaptureKit produced no frames; using Quartz")
-                    print("ScreenCaptureKit produced no frames")
-                return self.capture_loop_quartz()
-
-            # --- idle until macro stops ---
-            try:
-                from Foundation import NSRunLoop
+                self._overlay_window.move(self.left, self.top)
+                self._overlay_window.resize(self.width, self.height)
             except Exception:
-                NSRunLoop = None
+                self._open = False
+                self._overlay_window = None
+    def set_title(self, title):
+        """
+        Updates the overlay title.
+        """
+        self._eval(f"window.statusOverlay && " f"window.statusOverlay.setTitle(" f"{json.dumps(str(title))})")
+    def set_main_status(self, status):
+        """
+        Updates the main process/status label.
+        """
+        self._eval(f"window.statusOverlay && " f"window.statusOverlay.setMainStatus(" f"{json.dumps(str(status))})")
+    def set_line(self, number, label, value):
+        """
+        Updates one of the four status lines.
+        number must be 1, 2, 3, or 4.
+        """
+        if number not in (1, 2, 3, 4):
+            raise ValueError("Status line number must be 1, 2, 3, or 4")
 
-            while self.macro_running:
-                if NSRunLoop is not None:
-                    NSRunLoop.currentRunLoop().runUntilDate_(
-                        NSDate.dateWithTimeIntervalSinceNow_(0.05)
-                    )
-                else:
-                    time.sleep(0.05)
+        self._eval(f"window.statusOverlay && " f"window.statusOverlay.setLine(" f"{number}, " f"{json.dumps(str(label))}, " f"{json.dumps(str(value))})")
+    def set_status(self, title, main_status, line1, line2, line3, line4=None):
+        """
+        Updates the entire status overlay.
+        Each line should be a (label, value) tuple.
+        line4 is optional.
+        """
+        self.set_title(title)
+        self.set_main_status(main_status)
+        self.set_line(1, line1[0], line1[1])
+        self.set_line(2, line2[0], line2[1])
+        self.set_line(3, line3[0], line3[1])
+        if line4 is not None:
+            self.set_line(4, line4[0], line4[1])
+    def clear(self):
+        """
+        Resets the status overlay to its default state.
+        """
+        self._eval("window.statusOverlay && " "window.statusOverlay.clear()")
+    def _eval(self, script):
+        """
+        Safely executes JavaScript within the WebView.
+        Prevents calls against a WebView that has already been destroyed.
+        """
+        if not (self._overlay_window and self._open):
+            return
 
-        finally:
-            # Always stop a stream that was actually started, on every exit path.
-            if stream is not None:
-                try:
-                    stop_done = threading.Event()
-                    def _stop_handler(error):
-                        stop_done.set()
-                    stream.stopCaptureWithCompletionHandler_(_stop_handler)
-                    stop_done.wait(timeout=3.0)
-                except Exception:
-                    pass
-
-            # Drop native refs so a stale delegate cannot keep writing capture_frame.
-            self._sck_stream = None
-            self._sck_output = None
-            self._sck_filter = None
-            self._sck_config = None
+        try:
+            self._overlay_window.evaluate_js(script)
+        except Exception:
+            self._open = False
+            self._overlay_window = None
+    def _on_closed(self):
+        """
+        Cleans lifecycle state when the window closes.
+        """
+        self._overlay_window = None
+        self._open = False
+        self._visible = False

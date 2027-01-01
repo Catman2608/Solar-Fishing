@@ -13,11 +13,11 @@
 
 :root {
     /* Accent */
-    --accent-color: #413bf5;
-    --accent-glow: rgba(59, 130, 246, 0.35);
+    --accent-color: #ef4444;
+    --accent-glow: rgba(239, 68, 68, 0.35);
 
-    --left-gradient: #413bf5;
-    --right-gradient: #60a5fa;
+    --left-gradient: #dc2626;
+    --right-gradient: #ffbebe;
     --button-text: white;
 
     /* Text */
@@ -29,30 +29,30 @@
     --text-label2: #aaaaaa;
 
     /* Main surfaces */
-    --bg-body: #070f12;
-    --bg-sidebar: #10181c;
-    --bg-topbar: rgba(16, 24, 28, 0.85);
-    --bg-card: #10181c;
-    --bg-input: #10181c;
-    --bg-box: #172126;
-    --bg-modal: rgba(16, 24, 28, 0.96);
+    --bg-body: #120708;
+    --bg-sidebar: #1c1012;
+    --bg-topbar: rgba(28, 16, 18, 0.85);
+    --bg-card: #1c1012;
+    --bg-input: #1c1012;
+    --bg-box: #261719;
+    --bg-modal: rgba(28, 16, 18, 0.96);
 
     /* Soft accent surfaces */
     --bg-soft: rgba(255, 255, 255, 0.03);
 
     /* Borders */
-    --border-soft: rgba(59, 130, 246, 0.3);
-    --border-medium: rgba(59, 130, 246, 0.25);
+    --border-soft: rgba(239, 68, 68, 0.3);
+    --border-medium: rgba(239, 68, 68, 0.25);
     --border-card: rgba(255, 255, 255, 0.10);
-    --border-strong: rgba(59, 130, 246, 0.35);
+    --border-strong: rgba(239, 68, 68, 0.35);
 
     /* Focus */
-    --focus-ring: rgba(59, 130, 246, 0.75);
-    --focus-glow: rgba(59, 130, 246, 0.28);
+    --focus-ring: rgba(239, 68, 68, 0.75);
+    --focus-glow: rgba(239, 68, 68, 0.28);
 
     /* Scrollbar */
-    --scrollbar-thumb: #334155;
-    --scrollbar-thumb-hover: #475569;
+    --scrollbar-thumb: #473336;
+    --scrollbar-thumb-hover: #63474b;
 
     /* Other Variables */
     --titlebar-h: 36px;

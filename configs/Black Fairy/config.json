@@ -164,5 +164,6 @@
     "gate1_timeout": "0.5",
     "model_confidence": "0.5",
     "minimum_percentage": "0.5",
-    "maximum_percentage": "0.5"
+    "maximum_percentage": "0.5",
+    "capture_mode": "dxcam"
 }

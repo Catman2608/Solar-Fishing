@@ -3,7 +3,7 @@
     "auto_zoom": false,
     "auto_refresh": false,
     "fish_overlay": false,
-    "status_overlay": false,
+    "status_overlay": true,
     "bag_spam": false,
     "lock_cursor": false,
     "green_cast_color_count": "1",
@@ -164,5 +164,6 @@
     "gate1_timeout": "0.5",
     "model_confidence": "0.5",
     "minimum_percentage": "0.5",
-    "maximum_percentage": "0.5"
+    "maximum_percentage": "0.5",
+    "capture_mode": "dxcam"
 }

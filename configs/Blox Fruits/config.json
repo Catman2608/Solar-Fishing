@@ -31,9 +31,7 @@
     "perfect_cast_timing_1500": "0",
     "perfect_cast_timing_1600": "0",
     "perfect_cast_timing_1600_plus": "0",
-    
-    "shake_color": "#EA8BA4",
-    "shake_tolerance": "12",
+    "shake_tolerance": "5",
     "shake_scan_delay": "0.2",
     "shake_failsafe": "1",
     "animation_delay": "0.3",
@@ -98,7 +96,7 @@
     "hunt_fishes": "Megalodon, Kraken",
     "hunt_cycles": "20",
     "sovereign_recharge": false,
-    "a": "5",
+    "a": "90",
     "b": "95",
     "auto_buy_bait": false,
     "bait_cycles": "100",
@@ -138,9 +136,7 @@
     "special_rod": "default",
     "casting_mode": "default",
     "perfect_cast_method": "velocity",
-    
     "fishing_mode": "color",
-    
     "logging_mode": "Screenshot",
     "target_time": "Day",
     "auto_reconnect": "Modern",
@@ -166,5 +162,8 @@
     "left_color": "#F1F1F1",
     "speed_alpha": "0.8",
     "gate1_timeout": "0.5",
-    "model_confidence": "0.5"
+    "model_confidence": "0.5",
+    "minimum_percentage": "0.5",
+    "maximum_percentage": "0.5",
+    "capture_mode": "dxcam"
 }

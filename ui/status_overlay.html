@@ -22,10 +22,9 @@
     .status-overlay {
         width: 100%;
         height: 100%;
-        padding: 0px;  /* Remove padding so it fills completely */
+        padding: 0px;
         display: flex;
         flex-direction: column;
-        justify-content: flex-start;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         color: var(--text-primary, #e5e7eb);
         background: rgba(0, 0, 0, 0.85);
@@ -54,8 +53,14 @@
         box-sizing: border-box;
     }
 
+    /* Top region: title + beta. Does not grow. */
+    .status-top {
+        display: flex;
+        flex-shrink: 0;
+    }
+
     .status-title {
-        color: #e5e7eb;
+        color: #ef4444;
         font-size: 15px;
         font-weight: 600;
         margin-bottom: 8px;
@@ -74,11 +79,14 @@
         flex-shrink: 0;
     }
 
+    /* Center region: 4 lines. Takes all remaining space. */
     .status-lines {
         display: flex;
         flex-direction: column;
         gap: 5px;
-        /* removed flex: 1 and justify-content: center */
+        flex: 1 1 auto;
+        min-height: 0;
+        justify-content: flex-start;
     }
 
     .status-line {
@@ -96,6 +104,38 @@
     .status-value {
         color: #9ca3af;
         text-align: right;
+    }
+
+    /* Bottom region: stop bar. Does not grow. */
+    .status-bottom {
+        flex-shrink: 0;
+        margin-top: 10px;
+        height: 26px;
+        padding: 0 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #3a1f1c;
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        border-radius: 3px;
+        color: #fca5a5;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.5px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .beta-status {
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #7a1f1c;
+        color: #ffd0cc;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
     }
 
     @keyframes status-pulse {
@@ -118,8 +158,11 @@
 <div class="status-overlay">
     <div class="status-panel">
 
-        <div id="status-title" class="status-title">
-            Solar Fishing V2026.12.3
+        <div class="status-top">
+            <div id="status-title" class="status-title">
+                Solar Fishing v2027.1.1
+            </div>
+            <div class="beta-status hidden">Beta 1</div>
         </div>
 
         <div class="status-main">
@@ -150,6 +193,10 @@
             </div>
         </div>
 
+        <div id="status-bottom" class="status-bottom">
+            F7 to stop | Esc to force quit
+        </div>
+
     </div>
 </div>
 
@@ -168,14 +215,20 @@ window.statusOverlay = {
         document.getElementById(`status-line${number}`).textContent = value;
     },
 
+    setBottom(text) {
+        document.getElementById("status-bottom").textContent = text;
+    },
+
     clear() {
-        this.setTitle("Solar Fishing V2026.12.3");
+        this.setTitle("Solar Fishing v2027.1.1");
         this.setMainStatus("Macro Stopped");
 
         this.setLine(1, "Start Key", "F5");
         this.setLine(2, "Area Selector Key", "F6");
         this.setLine(3, "Stop Key", "F7");
         this.setLine(4, "Screenshot Key", "F8");
+
+        this.setBottom("F7 to stop | Esc to force quit");
     }
 };
 

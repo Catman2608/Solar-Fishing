@@ -1,5 +1,5 @@
-const APP_VERSION = "2026.12.3";
-const BETA_VERSION = "1";
+const APP_VERSION = "2027.1.1";
+const BETA_VERSION = "0";
 const DEVELOPER = "Catman2608";
 
 // Expose for Python version check via evaluate_js
@@ -1307,9 +1307,9 @@ function updateAccentColor() {
         accentColor = normalizedArrow;
     } else {
         // Ultimate fallback
-        leftGradient = "#413bf5";
-        rightGradient = "#413bf5";
-        accentColor = "#413bf5";
+        leftGradient = "#ef4444";
+        rightGradient = "#ef4444";
+        accentColor = "#ef4444";
     }
 
     // Apply CSS variables

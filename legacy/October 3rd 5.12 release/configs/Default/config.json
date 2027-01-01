@@ -167,5 +167,7 @@
     "tranquility_note_ratio": "0.8",
     "angler_click_position3": "0.5, 0.5",
     "shake_color": "#FFFFFF",
-    "shake_mode": "pixel"
+    "shake_mode": "pixel",
+    "minimum_percentage": "5",
+    "maximum_percentage": "95"
 }

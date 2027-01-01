@@ -22,7 +22,6 @@
     "arrow_tolerance": "8",
     "fish_color": "#5B4B43",
     "fish_tolerance": "4",
-    
     "shake_tolerance": "5",
     "green_cast_color": "#64a04c",
     "green_cast_tolerance": "16",
@@ -38,7 +37,6 @@
     "bag_spam": "off",
     "lock_cursor": "off",
     "casting_mode": "default",
-    
     "fishing_mode": "line",
     "fall_scan_timeout": "5",
     "cast_scan_delay": "0.01",
@@ -63,7 +61,6 @@
     "restart_delay": "2.5",
     "fish_line_min_density": "0.8",
     "bar_ratio_from_side": "0.5",
-    
     "kp": "0.4",
     "kd": "0.5",
     "stopping_distance": "1.4",

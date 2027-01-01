@@ -65,8 +65,8 @@ except (ImportError, OSError):
 # All Platforms
 keyboard_controller = KeyboardController()
 mouse_controller = MouseController()
-APP_VERSION = "2026.12.3"
-BETA_VERSION = 1
+APP_VERSION = "2027.1.1"
+BETA_VERSION = 0
 DEVELOPER = "Catman2608"
 
 def _version_components(version):
@@ -2288,11 +2288,18 @@ class StatusOverlay:
             raise ValueError("Status line number must be 1, 2, 3, or 4")
 
         self._eval(f"window.statusOverlay && " f"window.statusOverlay.setLine(" f"{number}, " f"{json.dumps(str(label))}, " f"{json.dumps(str(value))})")
-    def set_status(self, title, main_status, line1, line2, line3, line4=None):
+    def set_bottom(self, text):
+        """
+        Updates the bottom stop bar text.
+        """
+        self._eval(f"window.statusOverlay && "
+                   f"window.statusOverlay.setBottom("
+                   f"{json.dumps(str(text))})")
+    def set_status(self, title, main_status, line1, line2, line3, line4=None, bottom=None):
         """
         Updates the entire status overlay.
         Each line should be a (label, value) tuple.
-        line4 is optional.
+        line4 and bottom are optional.
         """
         self.set_title(title)
         self.set_main_status(main_status)
@@ -2301,6 +2308,8 @@ class StatusOverlay:
         self.set_line(3, line3[0], line3[1])
         if line4 is not None:
             self.set_line(4, line4[0], line4[1])
+        if bottom is not None:
+            self.set_bottom(bottom)
     def clear(self):
         """
         Resets the status overlay to its default state.
@@ -4273,6 +4282,8 @@ class Api:
         self.save_settings()
         start_key, area_selector_key, stop_key, screenshot_key = self._get_hotkeys()
         automation_mode = self.vars["automation_mode"]
+        capture_mode = self.vars["capture_mode"]
+        status_overlay = self.vars["status_overlay"]
         if key == start_key:
             window.hide()
             if self.macro_running == True:
@@ -4288,13 +4299,23 @@ class Api:
                 self.update_middle_area_cache()
                 # Save Current Settings To Config Before Starting
                 self.save_settings(self.current_config, self.vars)
+                # Update Status Overlay
+                if status_overlay == True:
+                    self.status_overlay.show(self.status_left, self.status_top, self.status_right, self.status_bottom)
+                    self.status_overlay.set_line(1, "", "")
+                    self.status_overlay.set_line(2, "", "")
+                    self.status_overlay.set_line(3, "", "")
+                    self.status_overlay.set_line(4, "", "")
+                    self.status_overlay.set_bottom("F7 to stop | Esc to force quit")
+                else:
+                    self.status_overlay.hide()
                 # Start the camera thread first
-                if dxcam is not None:
+                if capture_mode == "dxcam" and dxcam is not None:
                     self.camera = dxcam.create(output_color="BGR")
                     self.camera.start(target_fps=60)
                 else:
                     if sys.platform == "darwin":
-                        if _SCK_AVAILABLE:
+                        if capture_mode == "dxcam" and _SCK_AVAILABLE:
                             target = self.capture_loop_screencapturekit
                         else:
                             target = self.capture_loop_quartz
@@ -4328,6 +4349,8 @@ class Api:
         elif key == screenshot_key:
             # Debug screenshots — works whether or not the macro is running.
             self.take_debug_screenshot()
+        elif key == "esc":
+            window.destroy()
     def _string_to_key(self, key_string):
         key_string = key_string.strip().lower()
         # Try Special Keys
@@ -6724,20 +6747,6 @@ class Api:
                 self.fish_overlay.show(fish_left, fish_top_overlay, overlay_width, overlay_height)
             else:
                 self.fish_overlay.hide()
-            # Status Overlay
-            if status_overlay == True:
-                # Position The Status Overlay At The Top Left, But Avoiding The macOS Menu Offset.
-                try:
-                    self.roblox_bounds
-                except:
-                    self.roblox_bounds = self.detect_roblox()
-                self.status_overlay.show(self.status_left, self.status_top, self.status_right, self.status_bottom)
-                self.status_overlay.set_line(1, "", "")
-                self.status_overlay.set_line(2, "", "")
-                self.status_overlay.set_line(3, "", "")
-                self.status_overlay.set_line(4, "", "")
-            else:
-                self.status_overlay.hide()
         except Exception as e:
             full_error = traceback.format_exc()
             error_line = self.get_error_line(full_error)

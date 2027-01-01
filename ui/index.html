@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Solar Fishing V2026.12.3</title>
+    <title>Solar Fishing v2027.1.1</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -135,7 +135,7 @@
                 <button class="window-control window-close" aria-label="Close" title="Close" onclick="closeWindow()"></button>
                 <button class="window-control window-minimize" aria-label="Minimize" title="Minimize" onclick="minimizeWindow()"></button>
             </div>
-            <div class="logo pywebview-drag-region">Solar Fishing V2026.12.3</div>
+            <div class="logo pywebview-drag-region">Solar Fishing v2027.1.1</div>
             <div class="status pywebview-drag-region hidden">Beta 1</div>
         </div>
         <div id="status_label" class="status-label pywebview-drag-region">Preview Mode</div>
@@ -239,6 +239,13 @@
                         <input id="global_settings" type="checkbox">
                         <span class="slider"></span>
                     </label>
+                </div>
+                <div class="dropdown">
+                    <label for="capture_mode">Capture Mode:</label>
+                    <select name="capture_mode" id="capture_mode" onchange="updateFriendAreaVisibility()">
+                        <option value="dxcam">DXCAM</option>
+                        <option value="mss">MSS</option>
+                    </select>
                 </div>
                 <div class="dropdown">
                     <label for="automation_mode">Automation Mode:</label>
